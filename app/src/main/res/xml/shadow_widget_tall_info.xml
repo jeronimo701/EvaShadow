@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+ android:minWidth="54dp" android:minHeight="200dp" android:minResizeWidth="48dp" android:minResizeHeight="144dp"
+ android:targetCellWidth="1" android:targetCellHeight="4"
+ android:initialLayout="@layout/shadow_widget_tall" android:previewImage="@drawable/shadow_face"
+ android:previewLayout="@layout/shadow_widget_tall" android:configure="ru.nanospora.evashadow.WidgetConfigureActivity"
+ android:widgetFeatures="reconfigurable|configuration_optional" android:updatePeriodMillis="0"
+ android:resizeMode="vertical" android:widgetCategory="home_screen"/>

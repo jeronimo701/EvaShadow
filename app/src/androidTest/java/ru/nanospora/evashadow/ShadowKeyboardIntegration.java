@@ -1,0 +1,207 @@
+package ru.nanospora.evashadow;
+
+import android.app.Instrumentation;
+import android.app.UiAutomation;
+import android.os.ParcelFileDescriptor;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+
+/** Integration test uses only an external disposable editor; no production test hook. */
+final class ShadowKeyboardIntegration {
+ private static String shell(UiAutomation ui,String command)throws Exception{
+  try(ParcelFileDescriptor fd=ui.executeShellCommand(command);InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(fd)){
+   return new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+  }
+ }
+ private static Field access(String name)throws Exception{
+  Field f=DictationOverlayService.class.getDeclaredField(name);f.setAccessible(true);return f;
+ }
+ private static Method method(String name,Class<?>...args)throws Exception{
+  Method m=DictationOverlayService.class.getDeclaredMethod(name,args);m.setAccessible(true);return m;
+ }
+ private static void waitFor(java.util.function.BooleanSupplier check,String reason)throws Exception{
+  for(int i=0;i<55;i++){if(check.getAsBoolean())return;Thread.sleep(150);}
+  throw new AssertionError(reason);
+ }
+ static void run(Instrumentation in)throws Exception{
+  UiAutomation ui=in.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+  Field live=access("live"), key=access("keyboardTarget"),running=access("capture");
+  Method begin=method("begin",boolean.class),accept=method("acceptInterim",String.class),finish=method("finish");
+  Method complete=method("completeTranscript",String.class,boolean.class,String.class);
+  Field batched=access("bufferedDelivery"), round=access("token");
+  shell(ui,"pm path lab.evashadow.dictation");
+  // Instrumentation starts a new process; rebind the service inside the disposable fixture session.
+  shell(ui,"settings put secure enabled_accessibility_services null");
+  Thread.sleep(250);
+  shell(ui,"settings put secure enabled_accessibility_services ru.nanospora.evashadow/ru.nanospora.evashadow.DictationOverlayService");
+  shell(ui,"settings put secure accessibility_enabled 1");
+  waitFor(DictationOverlayService::isConnected,"Overlay not connected after instrumented rebind");
+  shell(ui,"am force-stop lab.evashadow.dictation");
+  shell(ui,"am start -n lab.evashadow.dictation/.TestEditor --ez imOnly true");
+  try{waitFor(()->DictationOverlayService.status().contains("через подключение"),"Input method target not found");}
+  catch(AssertionError failed){
+   var service=(DictationOverlayService)live.get(null);
+   if(service==null)throw new AssertionError("Overlay service wasn't bound: "+DictationOverlayService.status());
+   var keyboard=(ShadowKeyboardBridge)access("keyboard").get(service);
+   String[] debug={""};
+   in.runOnMainSync(()->{
+    try{
+     var editor=keyboard==null?null:keyboard.getCurrentInputEditorInfo();
+     debug[0]="start="+(keyboard!=null&&keyboard.getCurrentInputStarted())+
+        " editor="+(editor==null?"null":editor.packageName+" input="+editor.inputType)+
+        " top="+method("keyboardTop").invoke(service)+" verifiedHost="+method("keyboardHost").invoke(service);
+     for(var w:service.getWindows()){
+       var n=w.getRoot();debug[0]+=" {"+w.getType()+"/f"+w.isFocused()+"/a"+w.isActive()+":"+(n==null?"null":n.getPackageName())+"}";
+     }
+    }catch(Exception e){debug[0]+=e;}
+   });
+   throw new AssertionError(DictationOverlayService.status()+" | "+debug[0]);
+  }
+  AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+  if(root!=null){
+   AccessibilityNodeInfo focused=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+   if(focused!=null&&focused.isEditable())throw new AssertionError("Fixture still exposes a focused editable node");
+  }
+  var svc=(DictationOverlayService)live.get(null);
+  if(svc==null)throw new AssertionError("Overlay service not connected");
+  var policy=in.getTargetContext().getSharedPreferences(DictationAppearance.PREFS,android.content.Context.MODE_PRIVATE);
+  String oldMode=policy.getString("dictationStopMode",null);
+  boolean hadBatch=policy.contains(DictationStopSettings.BATCH),oldBatch=DictationStopSettings.loadBatch(policy);
+  // This part exercises intentionally streaming automatic mode; manual assertions follow.
+  policy.edit().putString("dictationStopMode","TIMER").remove(DictationStopSettings.BATCH).commit();
+  try{
+   int[] tap=new int[2];
+   int[] priorTap={-1,-1};
+   int[] stableFrames={0};
+   Field hit=access("fairyHit"), cancel=access("x");
+   waitFor(()->{
+    boolean[] laidOut={false};
+    in.runOnMainSync(()->{
+     try{
+      var button=(android.view.View)hit.get(svc);
+      if(button==null||!button.isShown()||!button.isLaidOut()
+          ||button.getWidth()<=0||button.getHeight()<=0)return;
+      button.getLocationOnScreen(tap);
+      if(tap[0]==0&&tap[1]==0)return; // Window not placed by Android yet.
+      tap[0]+=button.getWidth()/2;tap[1]+=button.getHeight()/2;
+      laidOut[0]=true;
+     }catch(Exception e){throw new AssertionError(e);}
+    });
+    if(!laidOut[0]){stableFrames[0]=0;return false;}
+    if(java.util.Arrays.equals(priorTap,tap))stableFrames[0]++;
+    else{priorTap[0]=tap[0];priorTap[1]=tap[1];stableFrames[0]=0;}
+    return stableFrames[0]>=3; // Wait for settled WindowManager / IME frames before touching the actual bubble.
+   },"Idle fairy position did not settle before the initial tap");
+   String sameTap="input tap "+tap[0]+" "+tap[1];
+   shell(ui,sameTap);
+   waitFor(()->{try{return running.getBoolean(svc)&&key.get(svc)!=null;}catch(Exception e){throw new AssertionError(e);}},"IME-based capture not started: "+DictationOverlayService.status());
+   // Composing state belongs to the keyboard: observation must still work without committing.
+   var bridge=(ShadowKeyboardBridge)access("keyboard").get(svc);
+   in.runOnMainSync(()->{
+    try{
+     var source=(ShadowKeyboardBridge.Target)key.get(svc);
+     bridge.onUpdateSelection(source.first(),source.last(),source.first(),source.last(),0,1);
+     if(!bridge.composing()||!bridge.sameSession(source.host(),source.epoch()))
+      throw new AssertionError("Composing text hid the same input session");
+     if(bridge.snapshot(source.host(),source.window(),source.epoch(),24)==null)
+      throw new AssertionError("Read-only verification cannot observe a composing editor");
+     bridge.onUpdateSelection(source.first(),source.last(),source.first(),source.last(),-1,-1);
+    }catch(Exception e){throw new AssertionError(e);}
+   });
+   // Restart is never inferred from text alone; explicit continuity cannot authorize another window.
+   var proof=new ShadowKeyboardBridge.Target("host",2L,7,5,5,"hello","","suffix");
+   var restarted=new ShadowKeyboardBridge.Target("host",3L,7,8,8,"helloNEW","","suffix");
+   var wrong=new ShadowKeyboardBridge.Target("host",3L,9,8,8,"helloNEW","","suffix");
+   var changed=new ShadowKeyboardBridge.Target("host",3L,7,8,8,"worldNEW","","suffix");
+   if(ShadowKeyboardBridge.verified(proof,restarted,"NEW")
+       ||!ShadowKeyboardBridge.verified(proof,restarted,"NEW",true)
+       ||ShadowKeyboardBridge.verified(proof,wrong,"NEW",true)
+       ||ShadowKeyboardBridge.verified(proof,changed,"NEW",true))
+    throw new AssertionError("Wrong context accepted for restarted editor");
+   in.runOnMainSync(()->{try{accept.invoke(svc,"пилот.");}catch(Exception e){throw new AssertionError(e);}});
+   String value="";
+   for(int i=0;i<40;i++){
+    value=shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml");
+    if(value.contains("before пилот. after"))break;
+    Thread.sleep(80);
+   }
+   if(!value.contains("before пилот. after"))throw new AssertionError("Native keyboard commit failed: "+DictationOverlayService.status());
+   in.runOnMainSync(()->{try{accept.invoke(svc,"пилот. Снова");}catch(Exception e){throw new AssertionError(e);}});
+   for(int i=0;i<40;i++){
+    value=shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml");
+    if(value.contains("before пилот. Снова after"))break;
+    Thread.sleep(80);
+   }
+   if(!value.contains("before пилот. Снова after"))throw new AssertionError("Second chunk did not follow new caret: "+DictationOverlayService.status());
+   in.runOnMainSync(()->{
+    try{
+     var button=(android.view.View)hit.get(svc);
+     var close=(android.view.View)cancel.get(svc);
+     int[] pos=new int[2], cross=new int[2];
+     button.getLocationOnScreen(pos);close.getLocationOnScreen(cross);
+     if(tap[0]<pos[0]||tap[0]>=pos[0]+button.getWidth()||tap[1]<pos[1]||tap[1]>=pos[1]+button.getHeight())
+      throw new AssertionError("Primary shifted: tap="+java.util.Arrays.toString(tap)+" new="+java.util.Arrays.toString(pos)+" size="+button.getWidth()+"x"+button.getHeight()+" cancel="+java.util.Arrays.toString(cross)+" row="+button.getParent()+" lp="+access("layout").get(svc));
+     if(tap[0]>=cross[0]&&tap[0]<cross[0]+close.getWidth()&&tap[1]>=cross[1]&&tap[1]<cross[1]+close.getHeight())
+      throw new AssertionError("Cancel covers the original tap");
+    }catch(Exception e){throw new AssertionError(e);}
+   });
+   shell(ui,sameTap);
+   waitFor(()->{try{return !running.getBoolean(svc);}catch(Exception e){throw new AssertionError(e);}},"Same-position tap did not end capture");
+   waitFor(()->{try{return round.getLong(svc)==0&&!MicLease.busy()&&!((DictationSession)access("session").get(svc)).isActive();}catch(Exception e){throw new AssertionError(e);}},"First take did not fully finish");
+   String prior=shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml");
+   in.runOnMainSync(()->{try{
+    policy.edit().putString("dictationStopMode","MANUAL").putBoolean(DictationStopSettings.BATCH,true).commit();
+    begin.invoke(svc,false);
+   }catch(Exception e){throw new AssertionError(e);}});
+   waitFor(()->{try{return running.getBoolean(svc)&&batched.getBoolean(svc);}catch(Exception e){throw new AssertionError(e);}},"Manual capture not active");
+   in.runOnMainSync(()->{try{
+    accept.invoke(svc,"Первая мысль.");
+    accept.invoke(svc,"Первая мысль. Вторая мысль?");
+   }catch(Exception e){throw new AssertionError(e);}});
+   Thread.sleep(300);
+   String still=shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml");
+   if(!still.equals(prior)||!running.getBoolean(svc))throw new AssertionError("Manual interim reached editor before second tap");
+   in.runOnMainSync(()->{try{
+    // Feed a deterministic decoder result after the same user-stop action; do not depend on ambient audio.
+    finish.invoke(svc);
+    complete.invoke(svc,"Первая мысль. Вторая мысль?",false,null);
+   }catch(Exception e){throw new AssertionError(e);}});
+   for(int i=0;i<35;i++){
+    value=shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml");
+    if(value.contains("Первая мысль. Вторая мысль?"))break;
+    Thread.sleep(75);
+   }
+   if(!value.contains("Первая мысль. Вторая мысль?")||value.indexOf("Первая мысль.")!=value.lastIndexOf("Первая мысль."))
+    throw new AssertionError("Manual finish did not land as one exact combined result");
+   waitFor(()->{try{return round.getLong(svc)==0&&!MicLease.busy()&&!((DictationSession)access("session").get(svc)).isActive();}catch(Exception e){throw new AssertionError(e);}},"Manual write not verified");
+   var latest=LastDictationStorage.peek(in.getTargetContext());
+   if(latest==null||!"Первая мысль. Вторая мысль?".equals(latest.text()))
+    throw new AssertionError("Successful manual insertion was not saved as the latest dictation");
+   String savedAfter=shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml");
+   in.runOnMainSync(()->{try{begin.invoke(svc,false);}catch(Exception e){throw new AssertionError(e);}});
+   waitFor(()->{try{return running.getBoolean(svc)&&batched.getBoolean(svc);}catch(Exception e){throw new AssertionError(e);}},"Cap-recovery test capture not active");
+   in.runOnMainSync(()->{try{
+    method("finish",boolean.class).invoke(svc,true);
+    complete.invoke(svc,"Текст после лимита",true,"Достигнут лимит.");
+   }catch(Exception e){throw new AssertionError(e);}});
+   if(!shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml").equals(savedAfter)
+       ||!DictationOverlayService.peekRecovery().contains("Текст после лимита"))
+    throw new AssertionError("Safety cap must recover, not insert");
+   var unchanged=LastDictationStorage.peek(in.getTargetContext());
+   if(unchanged==null||!unchanged.text().equals(latest.text()))
+    throw new AssertionError("Safety cap draft must not replace the latest completed dictation");
+
+  }finally{
+   in.runOnMainSync(()->{try{finish.invoke(svc);}catch(Exception e){throw new AssertionError(e);}});
+   var edit=policy.edit();
+   if(oldMode==null)edit.remove("dictationStopMode");else edit.putString("dictationStopMode",oldMode);
+   if(hadBatch)edit.putBoolean(DictationStopSettings.BATCH,oldBatch);else edit.remove(DictationStopSettings.BATCH); edit.commit();
+   DictationOverlayService.deleteRecovery(DictationOverlayService.peekRecovery());
+   LastDictationStorage.clear(in.getTargetContext());
+   shell(ui,"am force-stop lab.evashadow.dictation");
+  }
+ }
+}
+

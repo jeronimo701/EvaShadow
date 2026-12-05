@@ -1,0 +1,26 @@
+.gradle/
+.idea/
+.inspect/
+.model-test/
+app/build/
+app/libs/*.aar
+local.properties
+artifacts/
+
+app/libs/*.jar
+
+# Private build inputs and generated outputs
+*.apk
+*.aab
+*.zip
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+keystore.properties
+local.properties
+.kotlin/

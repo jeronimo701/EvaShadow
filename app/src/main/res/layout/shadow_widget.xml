@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+ android:id="@+id/shadow_widget_touch" android:layout_width="match_parent"
+ android:layout_height="match_parent" android:background="@android:color/transparent">
+ <FrameLayout android:id="@+id/shadow_widget_primary" android:layout_width="match_parent"
+  android:layout_height="match_parent" android:contentDescription="Открыть помощника">
+  <ImageView android:id="@+id/shadow_widget_avatar" android:layout_width="match_parent"
+   android:layout_height="match_parent" android:padding="2dp" android:scaleType="fitCenter"
+   android:src="@drawable/shadow_face" android:importantForAccessibility="no"/>
+ </FrameLayout>
+</FrameLayout>

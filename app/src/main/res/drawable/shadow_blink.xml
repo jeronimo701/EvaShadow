@@ -1,0 +1,14 @@
+<?xml version='1.0' encoding='utf-8'?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="96dp" android:height="96dp" android:viewportWidth="96" android:viewportHeight="96"><path android:fillColor="#171022" android:pathData="M23,42 C20,33 21,25 22,14 Q22,11 26,13 L39,23 Q49,19 59,23 L71,13 Q76,10 76,16 C78,26 77,35 74,43 C84,61 73,76 53,78 C31,79 16,68 18,55 Q19,47 23,42 Z" />
+    <path android:fillColor="#9567DB" android:pathData="M23,40 Q21,28 23,16 Q24,11 29,15 L40,24 Q49,21 58,24 L70,15 Q75,11 76,17 Q78,29 74,40 C84,58 71,73 52,74 C32,76 17,65 18,54 Q18,46 23,40 Z" />
+    <path android:fillColor="#342150" android:pathData="M26,40 Q24,29 26,19 L39,28 Q49,24 59,28 L73,19 Q75,29 71,41 C80,57 68,70 52,72 C33,74 20,64 21,54 Q22,46 26,40 Z" />
+    <path android:fillColor="#BD8EFA" android:pathData="M27,21 L36,28 Q31,30 28,34 Z M72,21 L63,28 Q69,30 71,34 Z" />
+    <path android:fillColor="#65439D" android:pathData="M24,52 C27,38 38,31 51,32 C64,31 72,39 75,49 Q64,38 52,39 C41,38 29,45 24,52 Z" />
+    <path android:fillColor="#24183B" android:pathData="M25,54 C25,45 36,40 48,40 C63,39 72,46 72,54 C72,63 62,69 49,69 C36,69 25,63 25,54 Z" />
+    <path android:fillColor="#9970D6" android:pathData="M32,42 Q44,29 63,38 Q57,32 49,33 Q36,33 32,42 Z" />
+    <path android:fillColor="#C393FC" android:pathData="M41,42 Q49,36 59,36 Q54,34 50,34 Q45,36 41,42 Z" />
+    <path android:fillColor="#B997F8" android:pathData="M31,59 Q32,58 34,59 Q35,61 32,62 Q29,62 31,59 Z M62,59 Q64,58 66,59 Q68,61 65,62 Q62,62 62,59 Z" />
+    <path android:fillColor="#D6B0FF" android:pathData="M44,57 Q48,63 52,57 L51,56 Q48,60 45,56 Z" />
+    <path android:fillColor="#D9B3FF" android:pathData="M79,35 Q80,40 85,41 Q80,42 79,47 Q78,42 74,41 Q78,40 79,35 Z" />
+    <path android:fillColor="#A77EE9" android:pathData="M18,27 Q19,31 22,32 Q19,33 18,37 Q17,33 14,32 Q17,31 18,27 Z" />
+<path android:fillColor="#F4DDFF" android:pathData="M34,53 Q37.5,50 41,53 L40.2,54.5 Q37.5,52 34.8,54.5 Z M55,53 Q58.5,50 62,53 L61.2,54.5 Q58.5,52 55.8,54.5 Z" /></vector>

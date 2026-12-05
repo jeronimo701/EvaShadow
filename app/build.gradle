@@ -1,0 +1,41 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+ namespace 'ru.nanospora.evashadow'
+ compileSdk 35
+ buildFeatures { aidl true }
+ defaultConfig {
+  applicationId 'ru.nanospora.evashadow'
+  minSdk 33
+  targetSdk 34
+  versionCode 23
+  testInstrumentationRunner 'ru.nanospora.evashadow.ShadowChecks'
+  versionName '0.3.1'
+  ndk { abiFilters 'arm64-v8a', 'x86_64' }
+ }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+ packaging { jniLibs { useLegacyPackaging = true }; resources { merges += ['META-INF/LICENSE.txt','META-INF/NOTICE.txt']; excludes += 'META-INF/versions/**/module-info.class' } }
+}
+// Keep only the bundled Kotlin runtime (2.1.21) used by sherpa-onnx.
+configurations.configureEach {
+ exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib'
+ exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+ exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+}
+dependencies {
+ // Pin the compatible annotation artifact also present in our offline Gradle cache.
+ implementation 'androidx.annotation:annotation-experimental:1.4.1'
+ implementation 'androidx.core:core:1.8.0'
+ implementation 'androidx.annotation:annotation:1.9.1'
+ implementation 'androidx.window:window-java:1.5.1'
+ implementation files('libs/sherpa-onnx.aar')
+ implementation files('libs/kotlin-stdlib.jar','libs/commons-compress-1.27.1.jar','libs/commons-io-2.16.1.jar','libs/commons-lang3-3.16.0.jar')
+}
+
+
+
+
+
+
+
+
+

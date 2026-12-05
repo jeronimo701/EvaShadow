@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+ android:id="@+id/shadow_widget_touch" android:layout_width="match_parent" android:layout_height="match_parent"
+ android:orientation="vertical" android:gravity="center" android:padding="2dp" android:background="@android:color/transparent">
+ <FrameLayout android:id="@+id/shadow_widget_primary" android:layout_width="match_parent" android:layout_height="0dp"
+  android:layout_weight="1" android:contentDescription="Открыть помощника">
+  <ImageView android:id="@+id/shadow_widget_avatar" android:layout_width="match_parent"
+   android:layout_height="match_parent" android:padding="2dp" android:scaleType="fitCenter"
+   android:src="@drawable/shadow_face" android:importantForAccessibility="no"/>
+ </FrameLayout>
+ <TextView android:id="@+id/shadow_widget_assistant" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.2"
+  android:layout_margin="2dp" android:gravity="center" android:padding="1dp" android:maxLines="2" android:ellipsize="end"
+  android:text="Помощник" android:textColor="#FFF2E6FF" android:textSize="12sp"
+  android:shadowColor="#FF23183B" android:shadowRadius="3" android:shadowDx="0" android:shadowDy="1" />
+ <TextView android:id="@+id/shadow_widget_dictation" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.2"
+  android:layout_margin="2dp" android:gravity="center" android:padding="1dp" android:maxLines="2" android:ellipsize="end"
+  android:text="Диктовка" android:textColor="#FFDCC6FF" android:textSize="12sp"
+  android:shadowColor="#FF23183B" android:shadowRadius="3" android:shadowDx="0" android:shadowDy="1" />
+ <TextView android:id="@+id/shadow_widget_settings" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="0.72"
+  android:layout_margin="2dp" android:gravity="center" android:padding="1dp" android:maxLines="2" android:ellipsize="end"
+  android:text="⚙" android:textColor="#FFEBD5FF" android:textSize="23sp"
+  android:shadowColor="#FF23183B" android:shadowRadius="3" android:shadowDx="0" android:shadowDy="1" />
+</LinearLayout>

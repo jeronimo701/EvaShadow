@@ -1,0 +1,58 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/><uses-permission android:name="android.permission.WRITE_SETTINGS"/>
+ <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+ <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+ <uses-permission android:name="android.permission.NFC"/>
+ <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
+ <permission android:name="ru.nanospora.evashadow.permission.NOTE_RECOGNITION" android:protectionLevel="signature"/>
+ <uses-feature android:name="android.hardware.nfc" android:required="false"/>
+ <uses-permission android:name="android.permission.READ_CONTACTS"/>
+ <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+ <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+ <queries>
+  <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+  <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
+ </queries>
+ <application android:label="Тень Евы" android:icon="@drawable/shadow_icon" android:roundIcon="@drawable/shadow_icon" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar">
+  <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" android:exported="true">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+   <intent-filter><action android:name="android.intent.action.ASSIST"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
+  </activity>
+  <service android:name=".DictationOverlayService" android:label="@string/shadow_dictation_name"
+      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+   <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+   <meta-data android:name="android.accessibilityservice" android:resource="@xml/shadow_dictation_accessibility"/>
+  </service>
+  <service android:name=".NoteRecognitionService" android:permission="ru.nanospora.evashadow.permission.NOTE_RECOGNITION"
+      android:exported="true"/>
+  <service android:name=".DictationMicService" android:foregroundServiceType="microphone" android:exported="false"/>
+  <activity android:name=".DictationMicActivity" android:theme="@style/ShadowDictationBridge"
+      android:excludeFromRecents="true" android:noHistory="true" android:exported="false"/>
+  <activity android:name=".DictationRecoveryActivity" android:exported="false"/>
+  <activity android:name=".ShadowWidgetEntryActivity" android:exported="false" android:noHistory="true" android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay"/>
+  <activity android:name=".ShadowQuickWidgetEntryActivity" android:exported="false" android:noHistory="true" android:excludeFromRecents="true"
+      android:taskAffinity="ru.nanospora.evashadow.quick_widget" android:theme="@android:style/Theme.NoDisplay"/>
+  <activity android:name=".WidgetAssistantActivity" android:exported="false" android:excludeFromRecents="true"
+      android:taskAffinity="ru.nanospora.evashadow.quick_widget" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+      android:theme="@style/ShadowWidgetQuickWindow"/>
+  <activity android:name=".WidgetConfigureActivity" android:exported="true" android:excludeFromRecents="true">
+   <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/></intent-filter>
+  </activity>
+  <receiver android:name=".ShadowWideWidget" android:exported="false" android:label="Тень Евы · панель 4×1">
+   <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+   <meta-data android:name="android.appwidget.provider" android:resource="@xml/shadow_widget_wide_info"/>
+  </receiver>
+  <receiver android:name=".ShadowTallWidget" android:exported="false" android:label="Тень Евы · панель 1×4">
+   <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+   <meta-data android:name="android.appwidget.provider" android:resource="@xml/shadow_widget_tall_info"/>
+  </receiver>
+  <receiver android:name=".ShadowWidget" android:exported="false" android:label="Тень Евы · фея">
+   <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+   <meta-data android:name="android.appwidget.provider" android:resource="@xml/shadow_widget_info"/>
+  </receiver>
+ </application>
+</manifest>
+
+
