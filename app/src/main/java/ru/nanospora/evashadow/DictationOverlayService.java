@@ -52,7 +52,7 @@ public final class DictationOverlayService extends AccessibilityService {
     private boolean keyboardDrainWaiting;
     @Override public android.accessibilityservice.InputMethod onCreateInputMethod(){
         keyboard=new ShadowKeyboardBridge(this,()->{
-            ui.removeCallbacks(eventUpdate);ui.post(eventUpdate);
+            scheduleWindowCheck();
         });
         return keyboard;
     }
@@ -79,13 +79,13 @@ public final class DictationOverlayService extends AccessibilityService {
     private DictationSession session;
     private SharedPreferences prefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener changed=(sp,key)->{
-        if("enabled".equals(key)){if(!enabled())abort(true);update();}
+        if("enabled".equals(key)){if(!enabled())abort(true);settleWindows();}
         else if(DictationFeedback.KEEP.equals(key)&&!DictationFeedback.keepLast(prefs)){
             LastDictationStorage.clear(this);this.lastTake.reset();this.keepTake=false;
         }
         else if(DictationAppearance.isAppearanceKey(key)){
             loadStyle();
-            if(!this.down){render();update();}
+            if(!this.down){render();scheduleWindowCheck();}
         }
     };
     private Field target;
@@ -101,7 +101,41 @@ public final class DictationOverlayService extends AccessibilityService {
     private DictationExpertRules expert=DictationExpertRules.defaults();
     private final ArrayDeque<String> pending=new ArrayDeque<>();
     private Write write;
-    private final Runnable periodic=new Runnable(){@Override public void run(){update();ui.postDelayed(this,token!=0?120:380);}};
+    private boolean screenReceiverRegistered;
+    private static final long[] WINDOW_RETRY_MS={120,400,1000,1900};
+    private final BroadcastReceiver screenChanges=new BroadcastReceiver(){
+        @Override public void onReceive(Context ignored,Intent i){
+            if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))checkedUpdate();
+            else settleWindows();
+        }
+    };
+    private final Runnable activeCheck=new Runnable(){@Override public void run(){
+        if(session==null||token==0)return;
+        checkedUpdate();
+        if(session!=null&&token!=0)ui.postDelayed(this,120);
+    }};
+    private final Runnable windowRetry=this::checkedUpdate;
+    private void settleWindows(){
+        if(session==null)return;
+        scheduleWindowCheck();
+        ui.removeCallbacks(windowRetry);
+        for(long delay:WINDOW_RETRY_MS)ui.postDelayed(windowRetry,delay);
+    }
+    private void scheduleWindowCheck(){
+        // Coalesce bursts without postponing indefinitely while windows animate.
+        if(session!=null&&!ui.hasCallbacks(eventUpdate))ui.postDelayed(eventUpdate,36);
+    }
+    private void checkedUpdate(){
+        if(session==null)return;
+        try{update();}
+        catch(RuntimeException temporary){
+            // Treat a transient system window failure as unverifiable. Never keep
+            // an input target or leave a stale clickable bubble after such a failure.
+            lastGate=Gate.WINDOW_ERROR;
+            try{abort(true);}catch(RuntimeException ignored){}
+            hide();
+        }
+    }
     private final Runnable longPress=()->{
         if(down&&!dragging&&!beganOnDown&&token==0){beganOnDown=true;begin(true);}
     };
@@ -137,7 +171,7 @@ public final class DictationOverlayService extends AccessibilityService {
     static void micCancelled(long id){if(live!=null&&live.token==id){live.abort(true);live.note("Диктовка отменена.");}}
 
     @Override public void onServiceConnected(){
-        super.onServiceConnected();live=this;
+        super.onServiceConnected();if(session!=null)shutdown();live=this;
         prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
         prefs.registerOnSharedPreferenceChangeListener(changed);
         loadStyle();
@@ -158,14 +192,32 @@ public final class DictationOverlayService extends AccessibilityService {
                 if(blocked){flushRecovery();clearFinished();}else drain();
             }
         });
-        ui.post(periodic);
+        var filter=new IntentFilter(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);filter.addAction(Intent.ACTION_USER_PRESENT);
+        try{
+            registerReceiver(screenChanges,filter,Context.RECEIVER_NOT_EXPORTED);
+            screenReceiverRegistered=true;
+        }catch(RuntimeException ignored){/* Normal accessibility window events still drive visibility. */}
+        settleWindows();
         scheduleLastDictationExpiry();
     }
-    @Override public void onInterrupt(){abort(true);}
+    @Override public void onInterrupt(){try{abort(true);}finally{settleWindows();}}
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){
+        super.onConfigurationChanged(config);
+        if(session==null)return;
+        hide();
+        wm=getSystemService(WindowManager.class);
+        settleWindows();
+    }
     @Override public boolean onUnbind(Intent intent){shutdown();return super.onUnbind(intent);}
     @Override public void onDestroy(){shutdown();super.onDestroy();}
     private void shutdown(){
-        ui.removeCallbacksAndMessages(null);abort(true);hide();
+        ui.removeCallbacksAndMessages(null);
+        if(screenReceiverRegistered){
+            try{unregisterReceiver(screenChanges);}catch(IllegalArgumentException ignored){}
+            screenReceiverRegistered=false;
+        }
+        try{abort(true);}catch(RuntimeException ignored){}finally{hide();}
         if(session!=null){session.close();session=null;}
         if(prefs!=null)prefs.unregisterOnSharedPreferenceChangeListener(changed);
         if(live==this)live=null;
@@ -176,13 +228,16 @@ public final class DictationOverlayService extends AccessibilityService {
         if(token!=0&&!waiting&&!blocked&&target!=null&&event.getEventType()==AccessibilityEvent.TYPE_VIEW_FOCUSED
                 && event.getWindowId()==target.window&&event.getPackageName()!=null
                 && target.pkg.contentEquals(event.getPackageName())){
-            AccessibilityNodeInfo n=event.getSource();
+            AccessibilityNodeInfo n;
+            try{n=event.getSource();}catch(RuntimeException temporary){settleWindows();return;}
             if(n!=null && !target.sameNode(n))failTarget("Фокус изменился. Остаток не вставлен.");
         }
-        // Coalescing bursts avoids heavy enumeration on animation/UI updates.
-        ui.removeCallbacks(eventUpdate);ui.postDelayed(eventUpdate,36);
+        int type=event.getEventType();
+        if(type==AccessibilityEvent.TYPE_WINDOWS_CHANGED||type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                ||type==AccessibilityEvent.TYPE_VIEW_FOCUSED)settleWindows();
+        else scheduleWindowCheck();
     }
-    private final Runnable eventUpdate=this::update;
+    private final Runnable eventUpdate=this::checkedUpdate;
     private boolean enabled(){return prefs!=null&&prefs.getBoolean("enabled",false);}
     private boolean unlocked(){
         KeyguardManager key=getSystemService(KeyguardManager.class);
@@ -520,7 +575,8 @@ public final class DictationOverlayService extends AccessibilityService {
     }
     private void relocate(){try{wm.updateViewLayout(overlay,layout);}catch(RuntimeException e){hide();}}
     private void hide(){
-        ui.removeCallbacks(expireIdleGrace);visibleHost=null;graceVisible=false;
+        ui.removeCallbacks(expireIdleGrace);ui.removeCallbacks(longPress);
+        visibleHost=null;graceVisible=false;down=dragging=beganOnDown=false;
         if(overlay!=null){try{fairy.awake(false);wm.removeViewImmediate(overlay);}catch(RuntimeException ignored){}}
         overlay=null;fairy=null;fairyHit=null;layout=null;
     }
@@ -586,14 +642,15 @@ public final class DictationOverlayService extends AccessibilityService {
             note("Выдай доступ к микрофону в настройках диктовки Тени.");return;
         }
         LocalSpeech.Model model;
-        try{model=LocalSpeech.Model.valueOf(prefs.getString("engine","GIGA"));}
-        catch(IllegalArgumentException ex){model=LocalSpeech.Model.GIGA;}
+        try{model=LocalSpeech.Model.valueOf(prefs.getString("engine",LocalSpeech.defaultModel().name()));}
+        catch(IllegalArgumentException ex){model=LocalSpeech.defaultModel();}
         LocalSpeech probe=new LocalSpeech(this);
         if(!probe.ready(model)){note("Сначала загрузи модель речи в Тени Евы.");return;}
         lastFailure="";target=f;keyboardTarget=keyTarget;keyboardNode=keyTarget!=null&&keyNode!=null&&keyNode.isEditable()?keyNode:null;keyboardWrite=null;keyboardDrainWaiting=false;hold=held;released=false;blocked=false;waiting=true;previous="";
         pending.clear();write=null;
         token=Math.max(1,SystemClock.elapsedRealtimeNanos());
         settleUntil=SystemClock.elapsedRealtime()+2400;
+        ui.removeCallbacks(activeCheck);ui.postDelayed(activeCheck,120);
         render();
         usedBridge=false;restorationChecks=0;
         try{
@@ -608,6 +665,7 @@ public final class DictationOverlayService extends AccessibilityService {
         }
         usedBridge=true;restorationChecks=0;
         settleUntil=SystemClock.elapsedRealtime()+2400;
+        ui.removeCallbacks(activeCheck);ui.postDelayed(activeCheck,120);
         try{
             startActivity(new Intent(this,DictationMicActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
                     .putExtra(DictationMicService.TOKEN,id));
@@ -632,8 +690,8 @@ public final class DictationOverlayService extends AccessibilityService {
             if(hold&&(released||!down)){abort(true);return;}
             if(usedBridge&&++restorationChecks<5){waitForRestoredTarget(id);return;}
             LocalSpeech.Model model;
-            try{model=LocalSpeech.Model.valueOf(prefs.getString("engine","GIGA"));}
-            catch(IllegalArgumentException ex){model=LocalSpeech.Model.GIGA;}
+            try{model=LocalSpeech.Model.valueOf(prefs.getString("engine",LocalSpeech.defaultModel().name()));}
+            catch(IllegalArgumentException ex){model=LocalSpeech.defaultModel();}
             var stopPolicy=DictationStopSettings.load(prefs);
             expert=DictationExpertSettings.load(this);
             lastTake.reset();keepTake=DictationFeedback.keepLast(prefs);

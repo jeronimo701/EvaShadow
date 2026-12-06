@@ -25,28 +25,8 @@ final class Commands {
   if(t.matches("(?:сделай )?(?:звук )?(?:погромче|громче)|(?:прибавь|увеличь) (?:звук|громкость)"))return of(Kind.UP);
   if(t.matches("(?:сделай )?(?:звук )?(?:потише|тише)|(?:убавь|уменьши) (?:звук|громкость)"))return of(Kind.DOWN);
   if(t.matches("(?:выключи|отключи|убери) звук|без звука"))return of(Kind.MUTE);
-  Matcher alarm=Pattern.compile("^(?:заведи|поставь|установи) будильник на (.+)$").matcher(t);
-  if(alarm.matches()){
-   String time=alarm.group(1).replaceAll("\\s+(?:утра|вечера)$","").trim();
-   Integer h=null,m=0;Matcher digits=Pattern.compile("^(\\d{1,2})(?:(?::| )(\\d{1,2}))?$").matcher(time);
-   if(digits.matches()){h=Integer.parseInt(digits.group(1));if(digits.group(2)!=null)m=Integer.parseInt(digits.group(2));}
-   else{
-    String[] words=time.replaceAll("\\b(?:час|часа|часов|минут[уы]?)\\b","|").split("\\|", -1);
-    h=number(words[0].trim());
-    if(words.length>1&&!words[1].isBlank())m=number(words[1].trim());
-    if(h==null && words.length==1){String[] parts=time.split(" ");for(int j=1;j<parts.length;j++){
-     Integer a=number(String.join(" ",java.util.Arrays.copyOfRange(parts,0,j)));
-     Integer b=number(String.join(" ",java.util.Arrays.copyOfRange(parts,j,parts.length)));
-     if(a!=null&&a<=23&&b!=null&&b<=59){if(h!=null)return null;h=a;m=b;}
-    }}
-   }
-   if(h!=null&&m!=null&&h>=0&&h<24&&m>=0&&m<60){
-    if(t.endsWith(" вечера")){if(h<1||h>12)return null;h=(h%12)+12;}
-    if(t.endsWith(" утра")){if(h>12)return null;h=h%12;}
-    return new Command(Kind.ALARM,h,m,"");
-   }
-   return null;
-  }
+  Command alarm=AlarmVoice.parse(t);
+  if(alarm!=null)return alarm;
   Matcher app=Pattern.compile("^(?:открой|запусти) (?:приложение )?([\\p{L}\\p{N}][\\p{L}\\p{N} _.-]{0,62})$").matcher(t);
   if(app.matches())return new Command(Kind.APP,0,0,app.group(1));
   return null;

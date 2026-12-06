@@ -52,12 +52,18 @@ final class LocalSpeech {
   }
   String url(){return (this==GIGA4?"https://github.com/AndyShaman/BYDMate/releases/download/asr-gigaam-v4/":"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/")+asset+".tar.bz2";}
  }
+ private static final Object BUNDLE_LOCK=new Object();
+ private static final String BUNDLE_ASSET="assets/sherpa-onnx-nemo-ctc-gigaam-v4-ru-en-int8/";
+ static Model defaultModel(){return BuildConfig.BUNDLED_GIGA4?Model.GIGA4:Model.GIGA;}
+ static boolean bundled(Model m){return BuildConfig.BUNDLED_GIGA4&&m==Model.GIGA4;}
+ private final String apkPath;
  private final File root;
  private Model loaded;
  private OfflineRecognizer engine;
- LocalSpeech(Context c){root=c.getNoBackupFilesDir();}
+ LocalSpeech(Context c){root=c.getNoBackupFilesDir();apkPath=c.getApplicationInfo().sourceDir;}
  private File dir(Model m){return new File(root,m.dir);}
- boolean ready(Model m){
+ boolean ready(Model m){return bundled(m)||installed(m);}
+ private boolean installed(Model m){
   if(!new File(dir(m),"ready").isFile())return false;
   for(int i=0;i<m.names.length;i++)if(file(m,i).length()!=m.sizes[i])return false;
   return true;
@@ -86,7 +92,7 @@ final class LocalSpeech {
      out.getFD().sync();
     }
     if(n!=m.sizes[i]||!hex(digest.digest()).equals(m.hashes[i]))throw new IOException("Не совпала контрольная сумма «"+m.names[i]+"»");
-    java.nio.file.Files.move(tmp.toPath(),file(m,i).toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    java.nio.file.Files.move(tmp.toPath(),file(m,i).toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
    }finally{if(tmp.isFile())tmp.delete();}
   }
   if(!new File(dir,"ready").createNewFile()&&!ready(m))throw new IOException("Не удалось сохранить модель");
@@ -104,8 +110,12 @@ final class LocalSpeech {
     while((k=in.read(b))!=-1){n+=k;if(n>m.archiveSize())throw new IOException("Архив не той версии.");sha.update(b,0,k);out.write(b,0,k);}
    }
    if(n!=m.archiveSize()||!hex(sha.digest()).equals(m.archiveHash()))throw new IOException("Архив не прошёл проверку. Скачай заново.");
+   try(InputStream input=new FileInputStream(archive)){unpackVerified(input,m);}
+  }finally{archive.delete();}
+ }
+ private void unpackVerified(InputStream input,Model m)throws Exception {
    boolean[] found=new boolean[m.names.length];int left=found.length;
-   try(TarArchiveInputStream tar=new TarArchiveInputStream(new BZip2CompressorInputStream(new BufferedInputStream(new FileInputStream(archive),128*1024)))){
+   try(TarArchiveInputStream tar=new TarArchiveInputStream(new BZip2CompressorInputStream(new BufferedInputStream(input,128*1024)))){
     TarArchiveEntry ent;
     while(left>0&&(ent=tar.getNextEntry())!=null){
      if(!ent.isFile()||ent.isSymbolicLink()||ent.isLink())continue;
@@ -118,8 +128,29 @@ final class LocalSpeech {
     }
    }
    if(left!=0)throw new IOException("В архиве отсутствуют файлы модели.");
-   if(!new File(dir,"ready").createNewFile()&&!ready(m))throw new IOException("Не удалось сохранить модель.");
-  }finally{archive.delete();}
+   if(!new File(dir(m),"ready").createNewFile()&&!installed(m))throw new IOException("Не удалось сохранить модель.");
+ }
+ private void prepareBundled(Model m) {
+  if(!bundled(m)||installed(m))return;
+  synchronized(BUNDLE_LOCK){
+   if(installed(m))return;
+   var folder=dir(m);
+   try{
+    if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Cannot create the model folder");
+    // Native ZIP inflation is much faster than expanding BZip2 on a phone.
+    // Read one pinned APK entry at a time; don't stage a second model archive.
+    try(var apk=new java.util.zip.ZipFile(apkPath)){
+     for(int i=0;i<m.names.length;i++){
+      var entry=apk.getEntry(BUNDLE_ASSET+m.names[i]);
+      if(entry==null||entry.getSize()!=m.sizes[i])throw new IOException("Missing bundled model part");
+      try(InputStream input=apk.getInputStream(entry)){copyVerified(input,m,i);}
+     }
+    }
+    if(!new File(folder,"ready").createNewFile()&&!installed(m))throw new IOException("Cannot mark model ready");
+   }catch(Exception e){
+    throw new IllegalStateException("Не удалось подготовить встроенную модель GigaAM v4. Проверьте свободное место.",e);
+   }
+  }
  }
  private void copyVerified(InputStream in,Model m,int i)throws Exception{
   File tmp=new File(dir(m),m.names[i]+".part");
@@ -131,10 +162,11 @@ final class LocalSpeech {
     out.getFD().sync();
    }
    if(n!=m.sizes[i]||!hex(sha.digest()).equals(m.hashes[i]))throw new IOException("Не совпала контрольная сумма модели.");
-   java.nio.file.Files.move(tmp.toPath(),file(m,i).toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+   java.nio.file.Files.move(tmp.toPath(),file(m,i).toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
   }finally{if(tmp.isFile())tmp.delete();}
  }
  synchronized void delete(Model m)throws IOException {
+  if(bundled(m))throw new IOException("This model is part of the current APK");
   if(loaded==m)close();
   File pack=dir(m);
   // Only remove paths named by the bundled manifest, never walk or delete unrelated files.
@@ -150,6 +182,7 @@ final class LocalSpeech {
  private static String hex(byte[] b){StringBuilder s=new StringBuilder();for(byte v:b){s.append(Character.forDigit((v>>>4)&15,16));s.append(Character.forDigit(v&15,16));}return s.toString();}
  String decode(Model m,float[] audio){return decodeDetailed(m,audio).getText().trim();}
  OfflineRecognizerResult decodeDetailed(Model m,float[] audio){
+  prepareBundled(m);
   if(!ready(m))throw new IllegalStateException("Нет модели "+m.label);
   if(engine==null||loaded!=m){
    close();

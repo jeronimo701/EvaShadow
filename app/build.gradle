@@ -1,15 +1,69 @@
 plugins { id 'com.android.application' version '8.7.3' }
+def bundledArchivePath = providers.gradleProperty('bundledGiga4Archive')
+def includeGiga4 = bundledArchivePath.isPresent()
+// Preserve the default slim build and its task names. Isolate opt-in intermediates.
+if (includeGiga4) layout.buildDirectory.set(layout.projectDirectory.dir('build/bundled-gigaam-v4'))
+def bundledAssets = layout.buildDirectory.dir('generated/giga4-assets-v2')
+def bundledAssetDir = 'sherpa-onnx-nemo-ctc-gigaam-v4-ru-en-int8'
+if (includeGiga4) {
+ def bundleSource = file(bundledArchivePath.get())
+ def stageGiga4 = tasks.register('stageBundledGiga4') {
+  inputs.file(bundleSource)
+  outputs.dir(bundledAssets)
+  doLast {
+   def sha = java.security.MessageDigest.getInstance('SHA-256')
+   bundleSource.withInputStream { input ->
+    byte[] b = new byte[128 * 1024]
+    for (int n; (n = input.read(b)) != -1;) sha.update(b, 0, n)
+   }
+   if (bundleSource.length() != 160261337L || sha.digest().encodeHex().toString() != '6191bd6a3f666b4cdeb449d7629b08875de0aaf40afd512426fc27a31b3d064e') {
+    throw new GradleException('Bundled GigaAM v4 archive is not the pinned upstream binary')
+   }
+   def outDir = bundledAssets.get().asFile
+   // Verify the exact upstream archive before expanding a fixed, safe file list.
+   ant.untar(src:bundleSource,dest:outDir,compression:'bzip2') {
+    patternset {
+     include(name:bundledAssetDir + '/model.int8.onnx')
+     include(name:bundledAssetDir + '/tokens.txt')
+     include(name:bundledAssetDir + '/README.txt')
+    }
+   }
+   def pinned = [
+    'model.int8.onnx': [240292346L, '17667dcd9f5244a6b58fed7c15882e287ae883b609a03b6b6c2485e7e45560ac'],
+    'tokens.txt': [841L, '4d2eff5a043cc91a9b42a58640acffd9081465067c300250dd261828b0cb6e86']
+   ]
+   pinned.each { name, expected ->
+    def asset = new File(outDir, bundledAssetDir + '/' + name)
+    def digest = java.security.MessageDigest.getInstance('SHA-256')
+    asset.withInputStream { input ->
+     byte[] b = new byte[128 * 1024]
+     for (int n; (n = input.read(b)) != -1;) digest.update(b, 0, n)
+    }
+    if (asset.length() != expected[0] || digest.digest().encodeHex().toString() != expected[1]) {
+     throw new GradleException('Unexpected GigaAM v4 constituent: ' + name)
+    }
+   }
+  }
+ }
+ tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn(stageGiga4) }
+}
 android {
+ if (includeGiga4) {
+  sourceSets.main.assets.srcDir(bundledAssets)
+  sourceSets.main.assets.srcDir('src/bundledGiga4/assets')
+
+ }
  namespace 'ru.nanospora.evashadow'
  compileSdk 35
- buildFeatures { aidl true }
+ buildFeatures { aidl true; buildConfig true }
  defaultConfig {
   applicationId 'ru.nanospora.evashadow'
   minSdk 33
   targetSdk 34
-  versionCode 23
+  versionCode 31
+  buildConfigField 'boolean', 'BUNDLED_GIGA4', includeGiga4.toString()
   testInstrumentationRunner 'ru.nanospora.evashadow.ShadowChecks'
-  versionName '0.3.1'
+  versionName '0.3.9'
   ndk { abiFilters 'arm64-v8a', 'x86_64' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -25,6 +79,7 @@ dependencies {
  // Pin the compatible annotation artifact also present in our offline Gradle cache.
  implementation 'androidx.annotation:annotation-experimental:1.4.1'
  implementation 'androidx.core:core:1.8.0'
+ implementation 'androidx.webkit:webkit:1.17.1'
  implementation 'androidx.annotation:annotation:1.9.1'
  implementation 'androidx.window:window-java:1.5.1'
  implementation files('libs/sherpa-onnx.aar')

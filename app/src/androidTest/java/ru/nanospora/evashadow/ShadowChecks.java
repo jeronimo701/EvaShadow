@@ -11,6 +11,11 @@ public final class ShadowChecks extends Instrumentation {
  @Override public void onStart(){
   Bundle out=new Bundle();
   try{
+   if("yes".equals(opts.getString("overlayLifecycleSetup"))){
+    getTargetContext().getSharedPreferences("shadow_dictation",android.content.Context.MODE_PRIVATE)
+        .edit().putBoolean("enabled",true).commit();
+    out.putString("result","OVERLAY_QA_SETUP_ONLY");finish(android.app.Activity.RESULT_OK,out);return;
+   }
    var easter=new ShadowAbout.EasterDeck();
    int prior=-1;
    for(int cycle=0;cycle<6;cycle++){
@@ -29,6 +34,10 @@ public final class ShadowChecks extends Instrumentation {
    MicLease.release(dictation);equal(MicLease.acquire(dictation),false);
    MicLease.release(assistant);equal(MicLease.acquire(dictation),true);MicLease.release(dictation);
    OfflinePhoneActionChecks.run();
+   OnlineSearchChecks.run();
+   if("yes".equals(opts.getString("onlineUi")))OnlineSearchUi.run(this);
+   if("yes".equals(opts.getString("onlineLive")))OnlineSearchUi.live(this);
+   if("yes".equals(opts.getString("googleGuestDiagnostic")))OnlineSearchUi.diagnoseGoogleGuest(this);
    WidgetPreferencesChecks.run(getTargetContext());
    WidgetLaunchChecks.run();
    final Throwable[] widgetFailure={null};
@@ -40,6 +49,10 @@ public final class ShadowChecks extends Instrumentation {
    if("yes".equals(opts.getString("dictationFeedback")))DictationFeedbackChecks.run(getTargetContext());
    if("yes".equals(opts.getString("lastDictation")))LastDictationChecks.run();
    ConversationalCommandChecks.parse();
+   OfflineCalculatorChecks.parse();
+   TimeCommandChecks.run();
+   ModelOnboardingChecks.run();
+   if(opts.getString("modelOnboardingUi")!=null)ModelOnboardingUiChecks.run(this,opts.getString("modelOnboardingUi"));
    LearnedCommandChecks.run(getTargetContext());
    if("yes".equals(opts.getString("learnedUi")))LearnedCommandUi.run(this);
    ShadowSmallTalkChecks.run();

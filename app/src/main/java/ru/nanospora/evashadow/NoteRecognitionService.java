@@ -197,8 +197,8 @@ public final class NoteRecognitionService extends Service {
  }
 
  private LocalSpeech.Model selectedModel(){
-  String selected=getSharedPreferences(DictationAppearance.PREFS,MODE_PRIVATE).getString("engine","GIGA");
-  try{return LocalSpeech.Model.valueOf(selected);}catch(IllegalArgumentException e){return LocalSpeech.Model.GIGA;}
+  String selected=getSharedPreferences(DictationAppearance.PREFS,MODE_PRIVATE).getString("engine",LocalSpeech.defaultModel().name());
+  try{return LocalSpeech.Model.valueOf(selected);}catch(IllegalArgumentException e){return LocalSpeech.defaultModel();}
  }
  private static int sample(byte[] pcm,int at){return (short)((pcm[at]&255)|(pcm[at+1]<<8));}
  // Choose the quietest ~30 ms near the end of the bounded block. No samples are discarded.

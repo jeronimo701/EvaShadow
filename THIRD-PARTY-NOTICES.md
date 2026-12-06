@@ -14,3 +14,4 @@
   and app/build.gradle. Dependency licenses apply to their own code and binaries.
 
 These credits do not imply affiliation with or endorsement by any upstream author.
+
