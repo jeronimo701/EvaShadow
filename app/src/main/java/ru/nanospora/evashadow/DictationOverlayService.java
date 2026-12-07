@@ -50,6 +50,13 @@ public final class DictationOverlayService extends AccessibilityService {
     private KeyboardWrite keyboardWrite;
     private AccessibilityNodeInfo keyboardNode;
     private boolean keyboardDrainWaiting;
+    private static final long[] START_FOCUS_RECHECK_MS={80,160,280,450};
+    private StartFocusProbe startFocusProbe;
+    private record DeferredEditor(Host host,long epoch,Field fallback){}
+    private DeferredEditor deferredEditor;
+    private boolean deferredDeliveryInvalid;
+    private record StartFocusProbe(Host host,long epoch){}
+    private final Runnable cancelPendingStart=()->startFocusProbe=null;
     @Override public android.accessibilityservice.InputMethod onCreateInputMethod(){
         keyboard=new ShadowKeyboardBridge(this,()->{
             scheduleWindowCheck();
@@ -225,6 +232,24 @@ public final class DictationOverlayService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent event){
         if(session==null||!enabled())return;
         if(!unlocked()){abort(true);hide();return;}
+        if(startFocusProbe!=null&&(event.getEventType()==AccessibilityEvent.TYPE_VIEW_FOCUSED
+                ||event.getEventType()==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)){
+            Host first=startFocusProbe.host;
+            AccessibilityNodeInfo visible=null;
+            try{visible=event.getSource();}catch(RuntimeException ignored){}
+            if(event.getWindowId()!=first.window||event.getPackageName()==null
+                    ||!first.pkg.contentEquals(event.getPackageName())
+                    ||(event.getEventType()==AccessibilityEvent.TYPE_VIEW_FOCUSED&&!Objects.equals(first.node,visible)))
+                cancelPendingStart.run();
+        }
+        if(token!=0&&!waiting&&deferredEditor!=null&&event.getEventType()==AccessibilityEvent.TYPE_VIEW_FOCUSED
+                && event.getWindowId()==deferredEditor.host.window
+                && event.getPackageName()!=null&&deferredEditor.host.pkg.contentEquals(event.getPackageName())){
+            AccessibilityNodeInfo n;
+            try{n=event.getSource();}catch(RuntimeException temporary){n=null;}
+            var old=deferredEditor.host.node;
+            if(old!=null&&n!=null&&n.isEditable()&&!sameKeyboardNode(old,n))deferredDeliveryInvalid=true;
+        }
         if(token!=0&&!waiting&&!blocked&&target!=null&&event.getEventType()==AccessibilityEvent.TYPE_VIEW_FOCUSED
                 && event.getWindowId()==target.window&&event.getPackageName()!=null
                 && target.pkg.contentEquals(event.getPackageName())){
@@ -440,7 +465,14 @@ public final class DictationOverlayService extends AccessibilityService {
             if(top>=0)lastGate=inputPath?Gate.KEYBOARD_READY:current.gate;
             else if(lastGate==Gate.UNOBSERVED)lastGate=Gate.NO_KEYBOARD;
         }
-        if(token!=0&&!blocked&&write==null&&keyboardWrite==null&&!keyboardDrainWaiting
+        if(deferredEditor!=null&&token!=0){
+            if(current.gate==Gate.PROTECTED){failTarget("\u041f\u043e\u043b\u0435 \u0437\u0430\u0449\u0438\u0449\u0435\u043d\u043e. \u0422\u0435\u043a\u0441\u0442 \u043d\u0435 \u0432\u0441\u0442\u0430\u0432\u043b\u0435\u043d.");return;}
+            if(current.internal||(imeHost!=null&&!sameDeferredHost(imeHost))
+                    ||(f!=null&&(!deferredEditor.host.pkg.equals(f.pkg)||deferredEditor.host.window!=f.window
+                    ||(deferredEditor.host.node!=null&&!sameKeyboardNode(deferredEditor.host.node,f.node)))))
+                deferredDeliveryInvalid=true;
+        }
+        if(token!=0&&deferredEditor==null&&!blocked&&write==null&&keyboardWrite==null&&!keyboardDrainWaiting
                 &&(keyboardTarget!=null?!originalStillFocused():f==null||target==null||!target.sameContents(f)))
             failTarget("Поле или курсор изменились. Остаток не вставлен.");
         // Losing an IME frame is common during UI recomposition. A very short
@@ -575,6 +607,7 @@ public final class DictationOverlayService extends AccessibilityService {
     }
     private void relocate(){try{wm.updateViewLayout(overlay,layout);}catch(RuntimeException e){hide();}}
     private void hide(){
+        cancelPendingStart.run();
         ui.removeCallbacks(expireIdleGrace);ui.removeCallbacks(longPress);
         visibleHost=null;graceVisible=false;down=dragging=beganOnDown=false;
         if(overlay!=null){try{fairy.awake(false);wm.removeViewImmediate(overlay);}catch(RuntimeException ignored){}}
@@ -583,6 +616,7 @@ public final class DictationOverlayService extends AccessibilityService {
     private boolean touch(View v,MotionEvent e){
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
+                cancelPendingStart.run();
                 down=true;dragging=false;beganOnDown=false;downX=e.getRawX();downY=e.getRawY();baseX=layout.x;baseY=layout.y;
                 v.setPressed(true);
                 if(token==0)ui.postDelayed(longPress,310);
@@ -625,19 +659,68 @@ public final class DictationOverlayService extends AccessibilityService {
     private void note(String text){
         if(DictationFeedback.showPopups(prefs))Toast.makeText(this,text,Toast.LENGTH_SHORT).show();
     }
+    private void startFocusFailed(){
+        lastFailure="Android не подтвердил активное текстовое поле. Коснись строки ввода и нажми феечку ещё раз.";
+        note(lastFailure);
+    }
     private void begin(boolean held){
+        cancelPendingStart.run();
         if(!enabled()||token!=0||graceVisible||keyboardTop()<0)return;
         Editor chosenEditor=editor();
-        Field f=chosenEditor.writable;
-        ShadowKeyboardBridge.Target keyTarget=null;
-        AccessibilityNodeInfo keyNode=null;
-        if(chosenEditor.gate!=Gate.PROTECTED){
-            Host host=keyboardHost();
-            if(host!=null){keyTarget=keyboard.snapshot(host.pkg,host.window);keyNode=host.node;}
+        Field field=chosenEditor.writable;
+        Host host=chosenEditor.gate!=Gate.PROTECTED&&!chosenEditor.internal?keyboardHost():null;
+        if(!DictationStopSettings.verifyFirst(prefs)&&chosenEditor.gate!=Gate.PROTECTED&&!chosenEditor.internal){
+            if(host!=null){
+                // A non-editable accessibility focus is not an editor anchor. In that
+                // case track the exact Android IME session, not the containing UI node.
+                var n=host.node;
+                Host anchor=new Host(host.pkg,host.window,n!=null&&n.isEditable()?n:null);
+                startWithEditor(held,null,null,null,new DeferredEditor(anchor,keyboard.epoch(),field));return;
+            }
+            if(field!=null){
+                startWithEditor(held,null,null,null,new DeferredEditor(new Host(field.pkg,field.window,field.node),-1,field));return;
+            }
         }
-        if(f==null&&keyTarget==null){
-            lastFailure="Android не подтвердил активное текстовое поле. Микрофон не включён.";note(lastFailure);return;
+        ShadowKeyboardBridge.Target keyTarget=host==null?null:keyboard.snapshot(host.pkg,host.window);
+        if(field!=null||keyTarget!=null){
+            startWithEditor(held,field,keyTarget,host==null?null:host.node);return;
         }
+        // A quick tap can land before the app and IME have settled after insertion.
+        // Never start from a remembered target, a protected field, or a new window.
+        if(!held&&host!=null&&visibleHost!=null&&visibleHost.equals(new DictationIdleGrace.Host(host.pkg,host.window))){
+            var probe=new StartFocusProbe(host,keyboard.epoch());startFocusProbe=probe;
+            long clicked=SystemClock.uptimeMillis();
+            for(int i=0;i<START_FOCUS_RECHECK_MS.length;i++){
+                boolean last=i==START_FOCUS_RECHECK_MS.length-1;
+                ui.postAtTime(()->recheckStartFocus(probe,last),clicked+START_FOCUS_RECHECK_MS[i]);
+            }
+        }else startFocusFailed();
+    }
+    private void recheckStartFocus(StartFocusProbe probe,boolean last){
+        if(startFocusProbe!=probe)return;
+        if(!enabled()||!unlocked()||token!=0||graceVisible||keyboardTop()<0||overlay==null){
+            cancelPendingStart.run();return;
+        }
+        Editor check=editor();
+        if(check.gate==Gate.PROTECTED||check.internal){cancelPendingStart.run();return;}
+        Host now=keyboardHost(),original=probe.host;
+        if(now!=null){
+            if(!original.pkg.equals(now.pkg)||original.window!=now.window
+                    ||!keyboard.sameSession(now.pkg,probe.epoch)
+                    ||(original.node!=null&&!original.node.equals(now.node))){
+                cancelPendingStart.run();return;
+            }
+            var keyTarget=keyboard.snapshot(now.pkg,now.window);
+            if(keyTarget!=null&&keyTarget.epoch()==probe.epoch){
+                cancelPendingStart.run();startWithEditor(false,null,keyTarget,now.node);return;
+            }
+        }
+        if(last){cancelPendingStart.run();startFocusFailed();}
+    }
+    private void startWithEditor(boolean held,Field f,ShadowKeyboardBridge.Target keyTarget,AccessibilityNodeInfo keyNode){
+        startWithEditor(held,f,keyTarget,keyNode,null);
+    }
+    private void startWithEditor(boolean held,Field f,ShadowKeyboardBridge.Target keyTarget,AccessibilityNodeInfo keyNode,DeferredEditor deferred){
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
             note("Выдай доступ к микрофону в настройках диктовки Тени.");return;
         }
@@ -647,6 +730,7 @@ public final class DictationOverlayService extends AccessibilityService {
         LocalSpeech probe=new LocalSpeech(this);
         if(!probe.ready(model)){note("Сначала загрузи модель речи в Тени Евы.");return;}
         lastFailure="";target=f;keyboardTarget=keyTarget;keyboardNode=keyTarget!=null&&keyNode!=null&&keyNode.isEditable()?keyNode:null;keyboardWrite=null;keyboardDrainWaiting=false;hold=held;released=false;blocked=false;waiting=true;previous="";
+        deferredEditor=deferred;deferredDeliveryInvalid=false;
         pending.clear();write=null;
         token=Math.max(1,SystemClock.elapsedRealtimeNanos());
         settleUntil=SystemClock.elapsedRealtime()+2400;
@@ -660,7 +744,7 @@ public final class DictationOverlayService extends AccessibilityService {
     }
     private void launchBridge(long id){
         if(!awaitingMic(id))return;
-        if(usedBridge||(hold&&!down)||!originalStillFocused()){
+        if(usedBridge||(hold&&!down)||!captureHostReady()){
             micError(id);return;
         }
         usedBridge=true;restorationChecks=0;
@@ -675,7 +759,7 @@ public final class DictationOverlayService extends AccessibilityService {
         if(!awaitingMic(id))return;
         ui.postDelayed(()->{
             if(!awaitingMic(id))return;
-            boolean stable=originalStillFocused();
+            boolean stable=captureHostReady();
             if(stable&&keyboardTarget!=null){
                 var restored=keyboardSnapshot(24);
                 stable=!keyboard.composing()&&keyboardTarget.samePositionAndContext(restored);
@@ -695,11 +779,27 @@ public final class DictationOverlayService extends AccessibilityService {
             var stopPolicy=DictationStopSettings.load(prefs);
             expert=DictationExpertSettings.load(this);
             lastTake.reset();keepTake=DictationFeedback.keepLast(prefs);
-            bufferedDelivery=DictationDelivery.buffered(!hold,DictationStopSettings.loadBatch(prefs));
+            bufferedDelivery=deferredEditor!=null||DictationDelivery.buffered(!hold,DictationStopSettings.loadBatch(prefs));
             waiting=false;capture=true;captureDeadline=SystemClock.elapsedRealtime()+180000;
             if(!session.start(model,!hold,stopPolicy,bufferedDelivery)){note("Микрофон или модель недоступны.");abort(true);return;}
             render();ui.postDelayed(()->{if(token==id&&capture&&SystemClock.elapsedRealtime()>=captureDeadline)finish(bufferedDelivery&&stopPolicy.mode()==DictationStopPolicy.Mode.MANUAL);},180000);
         },95);
+    }
+    private boolean sameDeferredHost(Host host){
+        var start=deferredEditor;
+        if(start==null||host==null||!start.host.pkg.equals(host.pkg)||start.host.window!=host.window)return false;
+        if(start.host.node!=null&&host.node!=null&&host.node.isEditable())
+            return sameKeyboardNode(start.host.node,host.node);
+        return start.epoch>=0&&keyboard.sameSession(host.pkg,start.epoch);
+    }
+    private boolean captureHostReady(){
+        if(deferredEditor==null)return originalStillFocused();
+        if(deferredDeliveryInvalid||keyboardTop()<0)return false;
+        var current=editor();
+        if(current.internal||current.gate==Gate.PROTECTED)return false;
+        if(sameDeferredHost(keyboardHost()))return true;
+        return deferredEditor.fallback!=null&&current.writable!=null
+                &&deferredEditor.fallback.sameNode(current.writable.node);
     }
     private void finish(){finish(false);}
     private void finish(boolean forRecovery){
@@ -725,6 +825,7 @@ public final class DictationOverlayService extends AccessibilityService {
     private void flushRecovery(){while(!pending.isEmpty())saveRecovery(pending.removeFirst());}
     private void abort(boolean discard){
         long id=token;token=0;waiting=capture=finalizing=blocked=hold=released=bufferedDelivery=false;
+        deferredEditor=null;deferredDeliveryInvalid=false;
         lastTake.reset();keepTake=false;previous="";target=null;write=null;keyboardTarget=null;keyboardNode=null;keyboardWrite=null;keyboardDrainWaiting=false;
         if(discard)pending.clear();else flushRecovery();
         if(session!=null&&session.isActive())session.cancel();
@@ -732,6 +833,7 @@ public final class DictationOverlayService extends AccessibilityService {
     }
     private void clearFinished(){
         long id=token;token=0;waiting=capture=finalizing=blocked=hold=released=bufferedDelivery=false;
+        deferredEditor=null;deferredDeliveryInvalid=false;
         lastTake.reset();keepTake=false;previous="";target=null;write=null;keyboardTarget=null;keyboardNode=null;keyboardWrite=null;keyboardDrainWaiting=false;pending.clear();
         DictationMicService.stopFor(id);render();
     }
@@ -802,6 +904,10 @@ public final class DictationOverlayService extends AccessibilityService {
     private void drain(){
         if(token==0||blocked||write!=null||keyboardWrite!=null)return;
         if(pending.isEmpty()){if(!capture&&!waiting&&!finalizing)clearFinished();return;}
+        if(deferredEditor!=null){
+            if(!keyboardDrainWaiting)resolveDeferredEditor(0);
+            return;
+        }
         if(keyboardTarget!=null){drainKeyboard();return;}
         Field f=keyboardTop()>=0?field():null;
         if(!target.sameContents(f)){failTarget("Поле или курсор изменились. Остаток не вставлен.");return;}
@@ -819,6 +925,61 @@ public final class DictationOverlayService extends AccessibilityService {
         catch(RuntimeException e){accepted=false;}
         if(!accepted){failTarget("Не удалось подтвердить вставку.");return;}
         verifyWrite(job,0,false);
+    }
+    private static final long[] DEFERRED_FOCUS_RECHECK_MS={80,120,170,240,340};
+    private void resolveDeferredEditor(int retry){
+        if(token==0||blocked||deferredEditor==null||pending.isEmpty())return;
+        var current=editor();
+        if(!deferredDeliveryInvalid&&!current.internal&&current.gate!=Gate.PROTECTED&&keyboardTop()>=0){
+            Host host=keyboardHost();
+            if(sameDeferredHost(host)&&(deferredEditor.host.node==null
+                    ||sameKeyboardNode(deferredEditor.host.node,host.node))){
+                var fresh=keyboard.snapshot(host.pkg,host.window);
+                if(fresh!=null&&fresh.first()==fresh.last()){
+                    keyboardTarget=fresh;
+                    keyboardNode=host.node!=null&&host.node.isEditable()?host.node:null;
+                    deferredEditor=null;
+                    drain();return;
+                }
+            }else if(host==null&&deferredEditor.epoch<0&&deferredEditor.fallback!=null
+                    &&deferredEditor.fallback.sameContents(current.writable)
+                    &&current.writable.first==current.writable.last){
+                target=current.writable;deferredEditor=null;
+                drain();return;
+            }
+            // commitText would replace an active composing region. If the IME
+            // cannot provide an insertion target, use only the original plain,
+            // fully readable editor with identical text and a collapsed caret.
+            if(retry>=2&&stablePlainDeferredField(current.writable,host)){
+                target=current.writable;deferredEditor=null;
+                drain();return;
+            }
+            if(retry<DEFERRED_FOCUS_RECHECK_MS.length){
+                long id=token;keyboardDrainWaiting=true;
+                ui.postDelayed(()->{
+                    if(id!=token)return;
+                    keyboardDrainWaiting=false;resolveDeferredEditor(retry+1);
+                },DEFERRED_FOCUS_RECHECK_MS[retry]);
+                return;
+            }
+        }
+        failTarget("\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044c \u0442\u043e \u0436\u0435 \u043f\u043e\u043b\u0435. \u0422\u0435\u043a\u0441\u0442 \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d \u0434\u043b\u044f \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f.");
+    }
+    private boolean stablePlainDeferredField(Field fresh,Host host){
+        var start=deferredEditor;
+        if(start==null||start.host.node==null||start.fallback==null||fresh==null
+                ||fresh.first!=fresh.last||!start.fallback.sameContents(fresh)
+                ||!sameKeyboardNode(start.host.node,fresh.node))return false;
+        if(host==null)return true;
+        if(!sameDeferredHost(host)||(host.node!=null&&host.node.isEditable()
+                &&!sameKeyboardNode(start.host.node,host.node)))return false;
+        // A reported composing range is not permission to replace it. Confirm
+        // that the IME sees the same caret and surroundings before a plain write.
+        if(!keyboard.composing())return true;
+        var ime=keyboard.snapshot(host.pkg,host.window,keyboard.epoch(),24);
+        return ime!=null&&ime.first()==fresh.first&&ime.last()==fresh.last
+                &&fresh.text.substring(0,fresh.first).endsWith(ime.before())
+                &&fresh.text.substring(fresh.last).startsWith(ime.after());
     }
     private record KeyboardWrite(long token,ShadowKeyboardBridge.Target target,String segment,String insert){}
     private static final int KEYBOARD_VERIFY_RETRIES=8;

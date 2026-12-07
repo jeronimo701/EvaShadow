@@ -16,7 +16,7 @@
   <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
   <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
  </queries>
- <application android:label="Тень Евы" android:icon="@drawable/shadow_icon" android:roundIcon="@drawable/shadow_icon" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar">
+ <application android:label="Тень Евы" android:icon="@mipmap/shadow_launcher" android:roundIcon="@mipmap/shadow_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar">
   <activity android:name=".OnlineAnswerReaderActivity" android:label="Читать в Тени" android:exported="true"
       android:excludeFromRecents="true" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize">
    <intent-filter>

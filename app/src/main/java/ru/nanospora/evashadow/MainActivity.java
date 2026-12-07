@@ -86,6 +86,9 @@ public class MainActivity extends Activity {
  private boolean settingsOpen,whisperConfirm;
  private WidgetLaunchGate.Action widgetAction;
  private TextView widgetDictationHint;
+ private Dialog firstSetup;
+ private TextView setupModelDetail,setupKeyboardState;
+ private Button setupModelChoice,setupModelAction,setupMic,setupKeyboard,setupRole;
  private WidgetDictationDraft widgetDraft;
  private int dp(int x){return Math.round(getResources().getDisplayMetrics().density*x);}
  @Override public void onCreate(Bundle b){
@@ -193,6 +196,7 @@ public class MainActivity extends Activity {
   settingsRow(settingsHub,category(SettingsSection.LOOK,"Феечка и рабочий стол",SettingsCards.Icon.FAIRY),
    category(SettingsSection.SYSTEM,"Сгиб и разрешения",SettingsCards.Icon.DEVICE));
   settingsRow(settingsHub,setting("Последняя диктовка",()->safeStart(new Intent(this,DictationRecoveryActivity.class))));
+  settingsRow(settingsHub,setting("Быстрая настройка",this::showFirstSetup));
   settingsRow(settingsHub,setting("О приложении",()->ShadowAbout.show(this,settingsPage)));
   settingsHint(settingsHub,"Микрофон включается только по нажатию.");
   LinearLayout dictation=detail(SettingsSection.DICTATION,"Феечка печатает в выбранном поле, не выполняя команды телефона.");
@@ -233,7 +237,7 @@ public class MainActivity extends Activity {
   paintFlex();
   settingsRow(system,setting("Проверка доступов",()->ShadowAccessChecks.show(this,settingsPage,()->modelReady(),
       ()->requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},ACCESS_MIC),
-      this::askRole,()->{showSettings(false);confirmDownload();})),flexButton);
+      this::askRole,()->{showSettings(false);confirmDownload();},this::toggleDictation)),flexButton);
   settingsHint(system,"В авторежиме Flex раскладка меняется по положению сгиба. Если телефон его не сообщает, выбери раскладку вручную.");
 
   settingsHint(system,"Аудио распознаётся на телефоне. Интернет-поиск открывается по подтверждению.");
@@ -248,6 +252,8 @@ public class MainActivity extends Activity {
   }
   updateModel();pages.setFocusableInTouchMode(true);pages.requestFocus();
   receiveWidgetAction(getIntent());
+  if(!compactWidget()&&widgetAction==null&&(b!=null?b.getBoolean("firstSetupOpen"):shouldOfferFirstSetup()))
+   pages.post(()->{if(!isFinishing()&&!isDestroyed()&&widgetAction==null)showFirstSetup();});
  }
  @Override protected void onNewIntent(Intent intent){
   super.onNewIntent(intent);
@@ -348,6 +354,9 @@ public class MainActivity extends Activity {
    dictationPrefs().edit().putBoolean("enabled",false).apply();refreshDictationToggle();
    return;
   }
+  if(ShadowAccessChecks.serviceEnabled(this)&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
+   enableDictation();return;
+  }
   new AlertDialog.Builder(this).setTitle("Феечка возле клавиатуры")
    .setMessage("Для вставки текста Android попросит включить службу в «Специальных возможностях». Она используется только для диктовки: микрофон включается по нажатию. Настройка голосового ассистента от этого не меняется.")
    .setNegativeButton("Не сейчас",null).setPositiveButton("Продолжить",(d,w)->{
@@ -358,7 +367,7 @@ public class MainActivity extends Activity {
  }
  private void enableDictation(){
   dictationPrefs().edit().putBoolean("enabled",true).apply();refreshDictationToggle();
-  openDictationAccessibility();
+  if(!ShadowAccessChecks.serviceEnabled(this))openDictationAccessibility();
  }
  private int portraitSize(android.content.res.Configuration c){
   if(c.screenHeightDp>0&&c.screenHeightDp<450)return 104;
@@ -371,10 +380,14 @@ public class MainActivity extends Activity {
  private static final String[] FLEX_NAMES={"Авто","Выкл.","Сверху и снизу","Слева и справа"};
  private void paintFlex(){flexButton.setText("Режим Flex: "+FLEX_NAMES[flexMode.ordinal()]);}
  private void chooseFlex(){
-  new AlertDialog.Builder(this).setTitle("Режим Flex").setSingleChoiceItems(FLEX_NAMES,flexMode.ordinal(),(dialog,index)->{
-   flexMode=ShadowFlex.Mode.values()[index];getPreferences(MODE_PRIVATE).edit().putString("flexMode",flexMode.name()).apply();
-   paintFlex();queueFlexLayout();dialog.dismiss();
-  }).setNegativeButton("Отмена",null).show();
+  var choices=new java.util.ArrayList<CommandAppDialog.Choice>();
+  for(var mode:ShadowFlex.Mode.values()){
+   choices.add(new CommandAppDialog.Choice(FLEX_NAMES[mode.ordinal()],null,mode==flexMode,()->{
+    flexMode=mode;getPreferences(MODE_PRIVATE).edit().putString("flexMode",mode.name()).apply();
+    paintFlex();queueFlexLayout();
+   }));
+  }
+  CommandAppDialog.show(this,"Режим Flex",null,choices,new CommandAppDialog.Action("Отмена",false,null));
  }
  private void queueFlexLayout(){
   if(pages==null)return;
@@ -651,8 +664,93 @@ public class MainActivity extends Activity {
   install.setVisibility(yes?View.GONE:View.VISIBLE);install.setEnabled(!busy);
   updateSendAction();
   if(current==null)mic.setEnabled(yes&&!busy);
+  refreshFirstSetup();
  }
 
+
+ private boolean shouldOfferFirstSetup(){
+  if(getPreferences(MODE_PRIVATE).getBoolean("firstSetupSeen",false))return false;
+  try{
+   PackageInfo p=getPackageManager().getPackageInfo(getPackageName(),0);
+   return p.firstInstallTime==p.lastUpdateTime;
+  }catch(PackageManager.NameNotFoundException ignored){return false;}
+ }
+ private void showFirstSetup(){
+  if(firstSetup!=null)return;
+  if(modelReady()&&!getPreferences(MODE_PRIVATE).getBoolean("firstSetupSeen",false))firstModel=chosen;
+  hideKeyboard();
+  Dialog d=new Dialog(this);
+  d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+  LinearLayout root=new LinearLayout(this);
+  root.setOrientation(1);root.setPadding(dp(16),dp(12),dp(16),dp(10));root.setBackground(bubble(BG,22));
+  TextView h=label("Быстрая настройка",22,FG);
+  h.setTypeface(null,Typeface.BOLD);h.setAccessibilityHeading(true);root.addView(h);
+  ScrollView scroll=new ScrollView(this);
+  LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);
+  scroll.addView(panel,new ScrollView.LayoutParams(-1,-2));
+  root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+  settingsHint(panel,"Все шаги можно пропустить и вернуться к ним из настроек.");
+  section(panel,"Офлайн-распознавание","GigaAM v4 рекомендована для русской диктовки. Загрузку можно отложить.");
+  setupModelDetail=settingsHint(panel,"");
+  setupModelChoice=button(panel,"",this::pickFirstModel);
+  setupModelAction=button(panel,"",this::confirmDownload);
+  section(panel,"Феечка у клавиатуры","Не зависит от системного помощника. Спецвозможности нужны для вставки текста. Микрофон включается по нажатию.");
+  setupKeyboardState=settingsHint(panel,"");
+  setupKeyboard=button(panel,"",()->{toggleDictation();refreshFirstSetup();});
+  button(panel,"Настроить доступ к вставке",this::openDictationAccessibility);
+  button(panel,"Выбрать образ Феечки",()->DictationAppearance.show(this));
+  panel.addView(DictationFeedback.checkbox(this));
+  panel.addView(DictationFeedback.keepCheckbox(this));
+  button(panel,"Остановка диктовки",()->DictationStopSettings.show(this));
+  section(panel,"Разрешения","Контакты, звонки и SMS нужны только для соответствующих команд.");
+  setupMic=button(panel,"",()->requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},ACCESS_MIC));
+  button(panel,"Разрешения для команд",()->PhonePermissionSettings.show(this));
+  setupRole=button(panel,"",this::askRole);
+  button(root,"Готово",d::dismiss);
+  d.setContentView(root);
+  firstSetup=d;
+  d.setOnDismissListener(ignored->{
+   if(firstSetup!=d)return;
+   firstSetup=null;
+   setupModelChoice=setupModelAction=setupMic=setupKeyboard=setupRole=null;
+   setupModelDetail=setupKeyboardState=null;
+   refreshDictationToggle();
+  });
+  d.show();
+  Window w=d.getWindow();
+  if(w!=null){
+   w.setBackgroundDrawableResource(android.R.color.transparent);
+   android.graphics.Rect visible=new android.graphics.Rect();
+   pages.getWindowVisibleDisplayFrame(visible);
+   int width=visible.width()>0?visible.width():getResources().getDisplayMetrics().widthPixels;
+   int height=visible.height()>0?visible.height():getResources().getDisplayMetrics().heightPixels;
+   w.setLayout(Math.min(dp(500),Math.max(dp(200),width-dp(22))),Math.max(dp(160),height-dp(30)));
+  }
+  getPreferences(MODE_PRIVATE).edit().putBoolean("firstSetupSeen",true).apply();
+  refreshFirstSetup();
+ }
+ private void refreshFirstSetup(){
+  if(firstSetup==null||setupModelChoice==null)return;
+  boolean busy=downloadId()>0||preparing;
+  boolean ready=speech.ready(firstModel),activeModel=ready&&modelReady()&&firstModel==chosen;
+  setupModelDetail.setText(busy?"Модель загружается или проверяется. Можно продолжить настройку.":
+   ModelOnboarding.detail(firstModel,ready,LocalSpeech.bundled(firstModel)));
+  setupModelChoice.setText("Модель: "+ModelOnboarding.title(firstModel)+" ▾");
+  setupModelChoice.setEnabled(!busy);
+  setupModelAction.setText(activeModel?"Модель уже используется":ready?"Использовать эту модель":"Скачать модель");
+  setupModelAction.setEnabled(!busy&&!activeModel);
+  boolean audio=checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;
+  boolean enabled=dictationPrefs().getBoolean("enabled",false),access=ShadowAccessChecks.serviceEnabled(this);
+  setupMic.setText(audio?"Микрофон: разрешён":"Разрешить микрофон");
+  setupMic.setEnabled(!audio);
+  setupKeyboard.setText(enabled?"Выключить Феечку у клавиатуры":"Включить Феечку у клавиатуры");
+  setupKeyboardState.setText(!enabled?"У клавиатуры: выключена.":!audio?"Нужен доступ к микрофону.":!access?
+   "Осталось разрешить вставку в специальных возможностях Android.":!modelReady()?
+   "Чтобы начать диктовать, установи модель.":"Феечка включена. Появится при открытии клавиатуры.");
+  RoleManager roles=getSystemService(RoleManager.class);
+  boolean assistant=roles!=null&&roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT)&&roles.isRoleHeld(RoleManager.ROLE_ASSISTANT);
+  setupRole.setText(assistant?"Помощник Android: Тень Евы":"Выбрать помощника Android (необязательно)");
+ }
  private void pickFirstModel(){
   if(modelChangeBlocked())return;
   var rows=new ArrayList<CommandAppDialog.Choice>();
@@ -819,7 +917,7 @@ public class MainActivity extends Activity {
    }).show();
  }
 
- @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("firstModel",firstModel.name());if(importModel!=null)out.putString("importModel",importModel.name());out.putBoolean("settingsOpen",settingsOpen);if(settingsSection!=null)out.putString("settingsSection",settingsSection.name());}
+ @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("firstModel",firstModel.name());if(importModel!=null)out.putString("importModel",importModel.name());out.putBoolean("settingsOpen",settingsOpen);out.putBoolean("firstSetupOpen",firstSetup!=null&&firstSetup.isShowing());if(settingsSection!=null)out.putString("settingsSection",settingsSection.name());}
  private void pinFairy(){
   var widgets=getSystemService(android.appwidget.AppWidgetManager.class);
   if(widgets!=null&&widgets.isRequestPinAppWidgetSupported()){
@@ -1431,7 +1529,7 @@ public class MainActivity extends Activity {
   }finally{v.wave=0;if(started)try{recorder.stop();}catch(IllegalStateException ignored){}recorder.release();Arrays.fill(samples,(short)0);Arrays.fill(buf,0f);}
  }
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
-  super.onRequestPermissionsResult(r,p,g);
+  super.onRequestPermissionsResult(r,p,g);refreshFirstSetup();
   if(ShadowContacts.permissionResult(this,r,g))return;
   if(r==ACCESS_MIC){
    status.setText(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED?"Микрофон разрешён.":"Микрофон не разрешён. Разрешение можно изменить в карточке приложения.");
@@ -1446,9 +1544,9 @@ public class MainActivity extends Activity {
  }
  private void resetMic(){face.listening(false);mic.idle();mic.setEnabled(modelReady());updateRecordingCancel(false);updateSendAction();}
  private void abandon(){pointer=-1;pressStarted=null;pressExisting=null;mic.setPressed(false);generation.incrementAndGet();Voice v=current;if(v!=null){v.abort=true;v.stop=true;current=null;}resetMic();}
- @Override protected void onResume(){super.onResume();active=true;if(onlinePanel!=null)onlinePanel.resumed();face.awake(true);if(voiceEnabled())ensureVoice();ui.removeCallbacks(monitor);ui.post(monitor);ui.post(this::tryWidgetAction);}
+ @Override protected void onResume(){super.onResume();active=true;refreshFirstSetup();if(onlinePanel!=null)onlinePanel.resumed();face.awake(true);if(voiceEnabled())ensureVoice();ui.removeCallbacks(monitor);ui.post(monitor);ui.post(this::tryWidgetAction);}
  @Override protected void onPause(){active=false;if(onlinePanel!=null)onlinePanel.paused();widgetAction=null;weatherTicket++;if(weatherLoading||weatherVoice!=null)closeWeather();if(voice!=null)voice.stop();face.awake(false);ui.removeCallbacks(monitor);boolean was=current!=null;abandon();if(widgetDraft!=null)widgetDraft.paused();if(was)status.setText("Запись прервана: окно было закрыто.");super.onPause();}
- @Override protected void onDestroy(){if(onlinePanel!=null){onlinePanel.close();onlinePanel=null;}if(widgetDraft!=null){widgetDraft.close();widgetDraft=null;}io.execute(speech::close);io.shutdown();network.shutdownNow();if(voice!=null){voice.close();voice=null;}super.onDestroy();}
+ @Override protected void onDestroy(){if(firstSetup!=null)firstSetup.dismiss();if(onlinePanel!=null){onlinePanel.close();onlinePanel=null;}if(widgetDraft!=null){widgetDraft.close();widgetDraft=null;}io.execute(speech::close);io.shutdown();network.shutdownNow();if(voice!=null){voice.close();voice=null;}super.onDestroy();}
  private boolean safeStart(Intent i){try{startActivity(i);return true;}catch(ActivityNotFoundException|SecurityException ex){return false;}}
  private boolean torchAction(Commands.Command c){return c.kind()==Commands.Kind.ON||c.kind()==Commands.Kind.OFF;}
  private String findTorch(CameraManager cameras)throws CameraAccessException{

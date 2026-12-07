@@ -53,6 +53,7 @@ android {
   sourceSets.main.assets.srcDir('src/bundledGiga4/assets')
 
  }
+ if (providers.gradleProperty('evaIsolatedQa').isPresent()) { buildTypes.debug.applicationIdSuffix = '.qa' }
  namespace 'ru.nanospora.evashadow'
  compileSdk 35
  buildFeatures { aidl true; buildConfig true }
@@ -60,10 +61,10 @@ android {
   applicationId 'ru.nanospora.evashadow'
   minSdk 33
   targetSdk 34
-  versionCode 31
+  versionCode 34
   buildConfigField 'boolean', 'BUNDLED_GIGA4', includeGiga4.toString()
   testInstrumentationRunner 'ru.nanospora.evashadow.ShadowChecks'
-  versionName '0.3.9'
+  versionName '0.3.12'
   ndk { abiFilters 'arm64-v8a', 'x86_64' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

@@ -200,6 +200,30 @@ public final class ShadowChecks extends Instrumentation {
    equal(Commands.parseSequence("приветливо включи фонарик, пожалуйста").isEmpty(),true);
 
    if("yes".equals(opts.getString("keyboardBridge")))ShadowKeyboardIntegration.run(this);
+   var iconContext=getTargetContext();
+   var icon=iconContext.getDrawable(iconContext.getApplicationInfo().icon);
+   if(!(icon instanceof android.graphics.drawable.AdaptiveIconDrawable layers)
+      ||layers.getBackground()==null||layers.getForeground()==null)
+    throw new AssertionError("Launcher must use the full-bleed adaptive fairy icon");
+   if("yes".equals(opts.getString("prepBenchmark"))){
+    var model=LocalSpeech.Model.GIGA;
+    var clip=wav(new File(getTargetContext().getNoBackupFilesDir(),"fixture.wav"));
+    LocalSpeech first=new LocalSpeech(getTargetContext()),second=new LocalSpeech(getTargetContext());
+    try{
+     long start=android.os.SystemClock.elapsedRealtime();
+     String cold=first.decode(model,clip);
+     long coldMs=android.os.SystemClock.elapsedRealtime()-start;
+     first.close();
+     start=android.os.SystemClock.elapsedRealtime();
+     second.prepare(model);
+     long prepMs=android.os.SystemClock.elapsedRealtime()-start;
+     start=android.os.SystemClock.elapsedRealtime();
+     String warm=second.decode(model,clip);
+     long warmMs=android.os.SystemClock.elapsedRealtime()-start;
+     if(cold.isBlank()||!cold.equals(warm))throw new AssertionError("Warm preparation changed the recognizer result");
+     out.putString("prep_benchmark_ms","cold="+coldMs+" prepare="+prepMs+" warm="+warmMs);
+    }finally{first.close();second.close();}
+   }
    if(opts.getString("model")!=null){
     LocalSpeech asr=new LocalSpeech(getTargetContext());String text; var model=LocalSpeech.Model.valueOf(opts.getString("model"));
     try{

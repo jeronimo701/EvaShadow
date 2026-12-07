@@ -35,11 +35,12 @@ final class ShadowKeyboardIntegration {
   // Instrumentation starts a new process; rebind the service inside the disposable fixture session.
   shell(ui,"settings put secure enabled_accessibility_services null");
   Thread.sleep(250);
-  shell(ui,"settings put secure enabled_accessibility_services ru.nanospora.evashadow/ru.nanospora.evashadow.DictationOverlayService");
+  shell(ui,"settings put secure enabled_accessibility_services "+in.getTargetContext().getPackageName()+"/"+DictationOverlayService.class.getName());
   shell(ui,"settings put secure accessibility_enabled 1");
   waitFor(DictationOverlayService::isConnected,"Overlay not connected after instrumented rebind");
   shell(ui,"am force-stop lab.evashadow.dictation");
-  shell(ui,"am start -n lab.evashadow.dictation/.TestEditor --ez imOnly true");
+  String opened=shell(ui,"am start -W -n lab.evashadow.dictation/.TestEditor --ez imOnly true");
+  if(!opened.contains("Status: ok"))throw new AssertionError("Fixture launch: "+opened);
   try{waitFor(()->DictationOverlayService.status().contains("через подключение"),"Input method target not found");}
   catch(AssertionError failed){
    var service=(DictationOverlayService)live.get(null);
@@ -68,9 +69,10 @@ final class ShadowKeyboardIntegration {
   if(svc==null)throw new AssertionError("Overlay service not connected");
   var policy=in.getTargetContext().getSharedPreferences(DictationAppearance.PREFS,android.content.Context.MODE_PRIVATE);
   String oldMode=policy.getString("dictationStopMode",null);
+   boolean hadTimer=policy.contains("dictationTimerSec");int oldTimer=policy.getInt("dictationTimerSec",30);
   boolean hadBatch=policy.contains(DictationStopSettings.BATCH),oldBatch=DictationStopSettings.loadBatch(policy);
-  // This part exercises intentionally streaming automatic mode; manual assertions follow.
-  policy.edit().putString("dictationStopMode","TIMER").remove(DictationStopSettings.BATCH).commit();
+  boolean hadVerify=policy.contains(DictationStopSettings.VERIFY_FIRST),oldVerify=DictationStopSettings.verifyFirst(policy);
+  policy.edit().putString("dictationStopMode","TIMER").putInt("dictationTimerSec",120).putBoolean(DictationStopSettings.VERIFY_FIRST,true).remove(DictationStopSettings.BATCH).commit();
   try{
    int[] tap=new int[2];
    int[] priorTap={-1,-1};
@@ -97,6 +99,17 @@ final class ShadowKeyboardIntegration {
    String sameTap="input tap "+tap[0]+" "+tap[1];
    shell(ui,sameTap);
    waitFor(()->{try{return running.getBoolean(svc)&&key.get(svc)!=null;}catch(Exception e){throw new AssertionError(e);}},"IME-based capture not started: "+DictationOverlayService.status());
+   var dictation=(DictationSession)access("session").get(svc);
+   Field workerField=DictationSession.class.getDeclaredField("RECOGNITION");
+   Field speechField=DictationSession.class.getDeclaredField("speech");
+   Field loadedField=LocalSpeech.class.getDeclaredField("loaded");
+   workerField.setAccessible(true);speechField.setAccessible(true);loadedField.setAccessible(true);
+   var worker=(java.util.concurrent.ExecutorService)workerField.get(null);
+   waitFor(()->{
+    try{return running.getBoolean(svc)&&worker.submit(()->loadedField.get(speechField.get(dictation)))
+          .get(70,java.util.concurrent.TimeUnit.SECONDS)!=null;}
+    catch(Exception e){throw new AssertionError(e);}
+   },"Native model must be prepared while the microphone remains active");
    // Composing state belongs to the keyboard: observation must still work without committing.
    var bridge=(ShadowKeyboardBridge)access("keyboard").get(svc);
    in.runOnMainSync(()->{
@@ -150,15 +163,27 @@ final class ShadowKeyboardIntegration {
    shell(ui,sameTap);
    waitFor(()->{try{return !running.getBoolean(svc);}catch(Exception e){throw new AssertionError(e);}},"Same-position tap did not end capture");
    waitFor(()->{try{return round.getLong(svc)==0&&!MicLease.busy()&&!((DictationSession)access("session").get(svc)).isActive();}catch(Exception e){throw new AssertionError(e);}},"First take did not fully finish");
+   int[] liveCaret={-1,-1};
    String prior=shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml");
    in.runOnMainSync(()->{try{
-    policy.edit().putString("dictationStopMode","MANUAL").putBoolean(DictationStopSettings.BATCH,true).commit();
-    begin.invoke(svc,false);
+    policy.edit().putString("dictationStopMode","MANUAL").remove(DictationStopSettings.VERIFY_FIRST)
+     .remove(DictationStopSettings.BATCH).commit();
+    if(DictationStopSettings.verifyFirst(policy))throw new AssertionError("Deferred is not the default");
+    if(method("keyboardHost").invoke(svc)==null)throw new AssertionError("No safe editor host");
+    Field selStart=ShadowKeyboardBridge.class.getDeclaredField("selectionStart");
+    Field selEnd=ShadowKeyboardBridge.class.getDeclaredField("selectionEnd");
+    selStart.setAccessible(true);selEnd.setAccessible(true);
+    liveCaret[0]=selStart.getInt(bridge);liveCaret[1]=selEnd.getInt(bridge);
+    bridge.onUpdateSelection(liveCaret[0],liveCaret[1],liveCaret[0],liveCaret[1],0,1);
    }catch(Exception e){throw new AssertionError(e);}});
-   waitFor(()->{try{return running.getBoolean(svc)&&batched.getBoolean(svc);}catch(Exception e){throw new AssertionError(e);}},"Manual capture not active");
+   shell(ui,sameTap);
+   waitFor(()->{try{return running.getBoolean(svc)&&batched.getBoolean(svc)&&key.get(svc)==null
+         &&access("deferredEditor").get(svc)!=null;}catch(Exception e){throw new AssertionError(e);}},
+         "Second tap failed to start before a writable snapshot: "+DictationOverlayService.status());
    in.runOnMainSync(()->{try{
-    accept.invoke(svc,"Первая мысль.");
-    accept.invoke(svc,"Первая мысль. Вторая мысль?");
+    if(!bridge.composing())throw new AssertionError("Composing state disappeared before microphone start");
+    method("acceptInterim",String.class).invoke(svc,"interim must not reach editor");
+    bridge.onUpdateSelection(liveCaret[0],liveCaret[1],liveCaret[0],liveCaret[1],-1,-1);
    }catch(Exception e){throw new AssertionError(e);}});
    Thread.sleep(300);
    String still=shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml");
@@ -174,7 +199,7 @@ final class ShadowKeyboardIntegration {
     Thread.sleep(75);
    }
    if(!value.contains("Первая мысль. Вторая мысль?")||value.indexOf("Первая мысль.")!=value.lastIndexOf("Первая мысль."))
-    throw new AssertionError("Manual finish did not land as one exact combined result");
+    throw new AssertionError("Manual finish did not land as one exact combined result; caret="+java.util.Arrays.toString(liveCaret)+" status="+DictationOverlayService.status()+" value="+value);
    waitFor(()->{try{return round.getLong(svc)==0&&!MicLease.busy()&&!((DictationSession)access("session").get(svc)).isActive();}catch(Exception e){throw new AssertionError(e);}},"Manual write not verified");
    var latest=LastDictationStorage.peek(in.getTargetContext());
    if(latest==null||!"Первая мысль. Вторая мысль?".equals(latest.text()))
@@ -193,11 +218,46 @@ final class ShadowKeyboardIntegration {
    if(unchanged==null||!unchanged.text().equals(latest.text()))
     throw new AssertionError("Safety cap draft must not replace the latest completed dictation");
 
+   // Unlike the IME-only fixture, this editor exposes its original plain text.
+   // Keep composing active through Stop to exercise the exact-field fallback.
+   shell(ui,"am force-stop lab.evashadow.dictation");
+   shell(ui,"am start -W -n lab.evashadow.dictation/.TestEditor --ez imOnly false");
+   waitFor(()->{
+    boolean[] found={false};
+    in.runOnMainSync(()->{try{found[0]=method("field").invoke(svc)!=null;}catch(Exception e){throw new AssertionError(e);}});
+    return found[0];
+   },"Native editor fixture must expose a writable field");
+   for(String part:new String[]{"Фрагмент один.","Фрагмент два."}){
+    in.runOnMainSync(()->{try{
+     var start=(ShadowKeyboardBridge.Target)method("keyboardSnapshot",int.class).invoke(svc,24);
+     if(start!=null)throw new AssertionError("Old keyboard target leaked from preceding take");
+     Field selStart=ShadowKeyboardBridge.class.getDeclaredField("selectionStart");
+     Field selEnd=ShadowKeyboardBridge.class.getDeclaredField("selectionEnd");
+     selStart.setAccessible(true);selEnd.setAccessible(true);
+     int a=selStart.getInt(bridge),b=selEnd.getInt(bridge);
+     bridge.onUpdateSelection(a,b,a,b,0,1);
+     begin.invoke(svc,false);
+    }catch(Exception e){throw new AssertionError(e);}});
+    waitFor(()->{try{return running.getBoolean(svc);}catch(Exception e){throw new AssertionError(e);}},"Native capture did not start");
+    in.runOnMainSync(()->{try{
+     Field selStart=ShadowKeyboardBridge.class.getDeclaredField("selectionStart");
+     Field selEnd=ShadowKeyboardBridge.class.getDeclaredField("selectionEnd");
+     selStart.setAccessible(true);selEnd.setAccessible(true);
+     int a=selStart.getInt(bridge),b=selEnd.getInt(bridge);
+     bridge.onUpdateSelection(a,b,a,b,0,1);
+     finish.invoke(svc);complete.invoke(svc,part,false,null);
+    }catch(Exception e){throw new AssertionError(e);}});
+    waitFor(()->{try{return round.getLong(svc)==0&&!MicLease.busy()&&!((DictationSession)access("session").get(svc)).isActive();}catch(Exception e){throw new AssertionError(e);}},"Native take did not finish");
+   }
+   String composed=shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml");
+   if(!composed.contains("Фрагмент один. Фрагмент два.")||!composed.contains("before")||!composed.contains("after")
+       ||composed.indexOf("Фрагмент два.")!=composed.lastIndexOf("Фрагмент два."))
+    throw new AssertionError("Consecutive native takes must append once and preserve old text: "+DictationOverlayService.status());
   }finally{
    in.runOnMainSync(()->{try{finish.invoke(svc);}catch(Exception e){throw new AssertionError(e);}});
    var edit=policy.edit();
    if(oldMode==null)edit.remove("dictationStopMode");else edit.putString("dictationStopMode",oldMode);
-   if(hadBatch)edit.putBoolean(DictationStopSettings.BATCH,oldBatch);else edit.remove(DictationStopSettings.BATCH); edit.commit();
+   if(hadBatch)edit.putBoolean(DictationStopSettings.BATCH,oldBatch);else edit.remove(DictationStopSettings.BATCH); if(hadVerify)edit.putBoolean(DictationStopSettings.VERIFY_FIRST,oldVerify);else edit.remove(DictationStopSettings.VERIFY_FIRST); if(hadTimer)edit.putInt("dictationTimerSec",oldTimer);else edit.remove("dictationTimerSec"); edit.commit();
    DictationOverlayService.deleteRecovery(DictationOverlayService.peekRecovery());
    LastDictationStorage.clear(in.getTargetContext());
    shell(ui,"am force-stop lab.evashadow.dictation");

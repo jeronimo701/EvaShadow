@@ -15,6 +15,12 @@ import java.util.List;
 final class DictationStopSettings {
     private static final String MODE="dictationStopMode", PAUSE="dictationQuietSec", TIMER="dictationTimerSec";
 
+    static final String VERIFY_FIRST="dictationVerifyEditorBeforeRecording";
+    static boolean verifyFirst(SharedPreferences prefs){
+        if(prefs==null)return false;
+        try{return prefs.getBoolean(VERIFY_FIRST,false);}catch(ClassCastException bad){return false;}
+    }
+
     static final String BATCH="dictationBatchAfterStop";
     static boolean loadBatch(SharedPreferences prefs){
         if(prefs==null)return false;
@@ -60,6 +66,14 @@ final class DictationStopSettings {
         bar.setThumbTintList(ColorStateList.valueOf(0xffe6ceff));
         bar.setMinHeight(CommandAppDialog.dp(a,44));
         panel.addView(caption);panel.addView(bar);
+        var strict=new CheckBox(a);
+        strict.setText("\u041f\u0440\u043e\u0432\u0435\u0440\u044f\u0442\u044c \u043f\u043e\u043b\u0435 \u0434\u043e \u0437\u0430\u043f\u0438\u0441\u0438");
+        strict.setTextSize(15);strict.setTextColor(0xfff6edff);
+        strict.setButtonTintList(ColorStateList.valueOf(0xffe6ceff));
+        strict.setMinHeight(CommandAppDialog.dp(a,46));
+        strict.setChecked(verifyFirst(prefs));panel.addView(strict);
+        panel.addView(CommandAppDialog.text(a,
+            "\u041f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e: \u0437\u0430\u043f\u0438\u0441\u044c \u043d\u0430\u0447\u0438\u043d\u0430\u0435\u0442\u0441\u044f \u043f\u043e \u043d\u0430\u0436\u0430\u0442\u0438\u044e, \u043f\u043e\u043b\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u0435\u0442\u0441\u044f \u0437\u0430\u043d\u043e\u0432\u043e \u043f\u043e\u0441\u043b\u0435 \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438. \u0412 \u0441\u0442\u0440\u043e\u0433\u043e\u043c \u0440\u0435\u0436\u0438\u043c\u0435 \u043f\u043e\u043b\u0435 \u0434\u043e\u043b\u0436\u043d\u043e \u0431\u044b\u0442\u044c \u0433\u043e\u0442\u043e\u0432\u043e \u0443\u0436\u0435 \u0434\u043e \u0437\u0430\u043f\u0438\u0441\u0438.",14,0xffc8b8d8));
         var batch=new CheckBox(a);
         batch.setText("Вставлять всё после остановки");
         batch.setTextSize(15);batch.setTextColor(0xfff6edff);
@@ -68,6 +82,14 @@ final class DictationStopSettings {
         batch.setChecked(loadBatch(prefs));panel.addView(batch);
         panel.addView(CommandAppDialog.text(a,
             "Выключено: вставляет распознанное частями. Включено: вставляет весь текст после остановки в любом режиме.",14,0xffc8b8d8));
+        var batchHint=(android.widget.TextView)panel.getChildAt(panel.getChildCount()-1);
+        String originalBatchHint=batchHint.getText().toString();
+        Runnable paintDelivery=()->{
+            batch.setEnabled(strict.isChecked());
+            batchHint.setText(strict.isChecked()?originalBatchHint:"\u0412 \u0440\u0435\u0436\u0438\u043c\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438 \u043f\u043e\u0441\u043b\u0435 \u0437\u0430\u043f\u0438\u0441\u0438 \u0432\u0435\u0441\u044c \u0442\u0435\u043a\u0441\u0442 \u0432\u0441\u0442\u0430\u0432\u043b\u044f\u0435\u0442\u0441\u044f \u0437\u0430 \u043e\u0434\u0438\u043d \u0440\u0430\u0437.");
+        };
+        strict.setOnCheckedChangeListener((button,checked)->paintDelivery.run());
+        paintDelivery.run();
         Runnable paint=()->{
             switch(active[0]){
                 case MANUAL->caption.setText("Можно делать паузы. Максимум одной записи — 3 минуты.");
@@ -106,7 +128,7 @@ final class DictationStopSettings {
                 new CommandAppDialog.Action("Сохранить",true,()->{
                     var chosen=new DictationStopPolicy(active[0],values[0],values[1]);
                     prefs.edit().putString(MODE,chosen.mode().name()).putInt(PAUSE,chosen.pauseSeconds())
-                            .putInt(TIMER,chosen.timerSeconds()).putBoolean(BATCH,batch.isChecked()).apply();
+                            .putInt(TIMER,chosen.timerSeconds()).putBoolean(BATCH,batch.isChecked()).putBoolean(VERIFY_FIRST,strict.isChecked()).apply();
                 }),
                 new CommandAppDialog.Action("Отмена",false,null));
     }

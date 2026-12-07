@@ -102,7 +102,7 @@ final class ShadowAccessChecks {
             entry.addView(action(c,button,onClick),lp);
         }
     }
-    static void show(Activity a,View pane,BooleanSupplier modelReady,Runnable mic,Runnable role,Runnable model){
+    static void show(Activity a,View pane,BooleanSupplier modelReady,Runnable mic,Runnable role,Runnable model,Runnable toggle){
         Dialog d=new Dialog(a);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         Rect bounds=a.getWindowManager().getCurrentWindowMetrics().getBounds();
         boolean split=pane!=null&&pane.getWidth()>dp(a,160)&&pane.getHeight()>dp(a,140)
@@ -142,7 +142,8 @@ final class ShadowAccessChecks {
             if(!granted(a,"com.android.alarm.permission.SET_ALARM"))absent.add("будильник");
             boolean auto=absent.isEmpty();
             row(rows,"Диктовка возле клавиатуры",enabled?"Включена в Тени":"Выключена в Тени",enabled,
-                    "Отдельный режим. Системный помощник для него не нужен.",null,null);
+                    "Отдельный режим. Системный помощник для него не нужен.",
+                    enabled?null:"Включить феечку у клавиатуры",enabled?null:()->{d.dismiss();toggle.run();});
             String summary=!system?"Не включена в Android":connected?"Включена и подключена":"Включена, но не подключена";
             String next=!system?"Найди «Тень Евы: диктовка» в загруженных службах."
                     :!connected?"Если статус не меняется, выключи и снова включи службу."

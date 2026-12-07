@@ -181,7 +181,7 @@ final class LocalSpeech {
  }
  private static String hex(byte[] b){StringBuilder s=new StringBuilder();for(byte v:b){s.append(Character.forDigit((v>>>4)&15,16));s.append(Character.forDigit(v&15,16));}return s.toString();}
  String decode(Model m,float[] audio){return decodeDetailed(m,audio).getText().trim();}
- OfflineRecognizerResult decodeDetailed(Model m,float[] audio){
+ void prepare(Model m){
   prepareBundled(m);
   if(!ready(m))throw new IllegalStateException("Нет модели "+m.label);
   if(engine==null||loaded!=m){
@@ -200,6 +200,9 @@ final class LocalSpeech {
    var config=new OfflineRecognizerConfig();config.setModelConfig(model);config.setFeatConfig(new FeatureConfig(RATE,m.features,0f));config.setDecodingMethod("greedy_search");
    engine=new OfflineRecognizer(null,config);loaded=m;
   }
+ }
+ OfflineRecognizerResult decodeDetailed(Model m,float[] audio){
+  prepare(m);
   var stream=engine.createStream();
   try{stream.acceptWaveform(audio,RATE);engine.decode(stream);return engine.getResult(stream);}
   finally{stream.release();}
