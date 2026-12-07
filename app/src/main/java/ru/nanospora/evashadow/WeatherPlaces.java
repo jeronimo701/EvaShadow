@@ -26,17 +26,18 @@ final class WeatherPlaces {
         String label(){return region.isEmpty()?name:name+", "+region;}
     }
 
-    record Command(String city) {
+    record Command(String city,WeatherData.Period period) {
         boolean chooseCity(){return city==null;}
     }
+    private static final String PERIOD="сейчас|сегодня|на сегодня|завтра|на завтра|на неделю|на семь дней|на 7 дней";
     private static final Pattern WEATHER_COMMAND=Pattern.compile(
         "^(?:(?:покажи|провер(?:ь|ить)|посмотри|скажи|расскажи|узнай|какая) +)?"
-        +"(?:погода|погоду|прогноз погоды)(?: (?:сейчас|сегодня|на сегодня))?"
-        +"(?: (?:в|во) (.+?))?(?: (?:сейчас|сегодня|на сегодня))?$");
+        +"(?:погода|погоду|прогноз погоды)(?: будет)?(?: ("+PERIOD+"))?"
+        +"(?: (?:в|во) (.+?))?(?: (?:будет )?("+PERIOD+"))?$");
     private static final Pattern CITY_ONLY=Pattern.compile(
         "[\\p{L}\\p{M}]+(?:[- ]+[\\p{L}\\p{M}]+){0,5}(?:, *[\\p{L}\\p{M}]+(?:[- ]+[\\p{L}\\p{M}]+){0,4})?");
     private static final Pattern NOT_CITY=Pattern.compile(
-        "(?:^|[ ,])(?:завтра|послезавтра|через|потом|затем|включи|открой|позвони|напиши|скажи|адрес|пароль|номер|какая|будет)(?=$|[ ,])");
+        "(?:^|[ ,])(?:завтра|послезавтра|через|потом|затем|сегодня|сейчас|неделю|дней|включи|открой|позвони|напиши|скажи|адрес|пароль|номер|какая|будет)(?=$|[ ,])");
     private static final Map<String,String> PLACE_FORMS=Map.ofEntries(
         Map.entry("москве","москва"),Map.entry("люберцах","люберцы"),
         Map.entry("владивостоке","владивосток"),Map.entry("екатеринбурге","екатеринбург"),
@@ -58,11 +59,14 @@ final class WeatherPlaces {
     static Command command(String raw){
         var parsed=WEATHER_COMMAND.matcher(Commands.stripCourtesy(raw));
         if(!parsed.matches())return null;
-        String phrase=parsed.group(1);
-        if(phrase==null)return new Command(null);
+        String leading=parsed.group(1),trailing=parsed.group(3);
+        if(leading!=null&&trailing!=null)return null;
+        WeatherData.Period period=WeatherData.Period.from(leading!=null?leading:trailing);
+        String phrase=parsed.group(2);
+        if(phrase==null)return new Command(null,period);
         phrase=query(phrase);
         if(phrase==null||!CITY_ONLY.matcher(phrase).matches()||NOT_CITY.matcher(phrase).find())return null;
-        return new Command(nominative(phrase));
+        return new Command(nominative(phrase),period);
     }
 
     static String nominative(String phrase){

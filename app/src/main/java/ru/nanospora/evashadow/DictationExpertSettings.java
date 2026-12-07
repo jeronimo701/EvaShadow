@@ -24,7 +24,8 @@ final class DictationExpertSettings {
  }
  static DictationExpertRules load(Context c){
   var p=prefs(c);
-  return new DictationExpertRules(flag(p,SMART,true),flag(p,PERIOD,false));
+  var defaults=DictationExpertRules.defaults();
+  return new DictationExpertRules(flag(p,SMART,defaults.smartSpacing()),flag(p,PERIOD,defaults.finalPeriod()));
  }
  private static CheckBox option(Activity a,String title,boolean checked){
   var row=new CheckBox(a);row.setText(title);row.setChecked(checked);row.setTextColor(INK);

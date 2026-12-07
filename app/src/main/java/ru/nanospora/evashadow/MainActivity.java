@@ -25,6 +25,13 @@ public class MainActivity extends Activity {
   return keyguard!=null&&!keyguard.isKeyguardLocked()&&!keyguard.isDeviceLocked();
  }
  static final int MIC=3, ROLE=4, PACK=5, DICT_MIC=6, ACCESS_MIC=7;
+ private static final int SETUP_PERMISSION=760;
+ private record SetupPermission(String permission,String label,String purpose) {}
+ private static final List<SetupPermission> SETUP_PERMISSIONS=List.of(
+  new SetupPermission(Manifest.permission.RECORD_AUDIO,"микрофон","запись диктовки и команд"),
+  new SetupPermission(Manifest.permission.READ_CONTACTS,"контакты","поиск номера по имени для звонка или SMS"),
+  new SetupPermission(Manifest.permission.POST_NOTIFICATIONS,"уведомления","индикатор фоновой диктовки и загрузки модели")
+ );
  static final int BG=0xff171321, FG=0xfff7f0ff, MUTED=0xffc7b9d8, ACCENT=0xffe6ceff;
  private final ExecutorService io=Executors.newSingleThreadExecutor();
  private final AtomicInteger generation=new AtomicInteger();
@@ -40,7 +47,9 @@ public class MainActivity extends Activity {
  private Runnable refreshVoiceOptions;
  private final ExecutorService network=Executors.newSingleThreadExecutor();
  private int weatherTicket;
- private LinearLayout weatherChat,statusReply;
+ private LinearLayout weatherChat,statusReply,onlineChat;
+ private OnlineSearchPanel onlinePanel;
+ private android.graphics.Rect lastDockPane,lastSplitOnlinePane;
  private Voice weatherVoice;
  private boolean weatherLoading;
  private ShadowAvatar face;
@@ -52,7 +61,9 @@ public class MainActivity extends Activity {
  private final Handler ui=new Handler(Looper.getMainLooper());
  private final Runnable monitor=new Runnable(){@Override public void run(){if(active){pollDownload();ui.postDelayed(this,850);}}};
  private ModelDownload transfer;
- private LocalSpeech.Model chosen=LocalSpeech.Model.GIGA, importModel;
+ private LocalSpeech.Model chosen=ModelOnboarding.RECOMMENDED, firstModel=ModelOnboarding.RECOMMENDED, importModel;
+ private boolean activeModelSelected;
+ private Button firstModelPicker;
  private EditText input;
  private TextView status,model;
  private boolean active;
@@ -82,13 +93,28 @@ public class MainActivity extends Activity {
  private boolean settingsOpen,whisperConfirm;
  private WidgetLaunchGate.Action widgetAction;
  private TextView widgetDictationHint;
+ private Dialog firstSetup;
+ private CheckBox commandPrivacySetting;
+ private TextView setupModelDetail,setupKeyboardState,setupTransferStatus;
+ private ProgressBar setupTransferProgress;
+ private Button setupTransferCancel;
+ private String modelTransferStatus="";
+ private int modelTransferPercent=-1;
+ private boolean modelTransferBusy;
+ private Button setupModelChoice,setupModelAction,setupMic,setupKeyboard,setupRole;
+ private Button setupAllPermissions;
+ private TextView setupPermissionStatus;
+ private int setupPermissionIndex=-1;
+ private String setupPermissionMessage="";
  private WidgetDictationDraft widgetDraft;
  private int dp(int x){return Math.round(getResources().getDisplayMetrics().density*x);}
  @Override public void onCreate(Bundle b){
   super.onCreate(b);speech=new LocalSpeech(getApplicationContext());transfer=new ModelDownload(this);aliases=new AppAliases(this);
-  try{chosen=LocalSpeech.Model.valueOf(getPreferences(MODE_PRIVATE).getString("engine","GIGA"));}catch(IllegalArgumentException ignored){}
-  dictationPrefs().edit().putString("engine",chosen.name()).apply();
-  if(b!=null && b.getString("importModel")!=null)importModel=LocalSpeech.Model.valueOf(b.getString("importModel"));
+  LocalSpeech.Model activeModel=storedActiveModel();
+  activeModelSelected=activeModel!=null;
+  if(activeModelSelected){chosen=activeModel;persistActiveModel(chosen);}
+  firstModel=ModelOnboarding.initialChoice(b==null?null:ModelOnboarding.read(b.getString("firstModel")),speech::ready);
+  if(b!=null)importModel=ModelOnboarding.read(b.getString("importModel"));
   getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
   pages=new FrameLayout(this);pages.setBackgroundColor(BG);
@@ -116,7 +142,7 @@ public class MainActivity extends Activity {
   TextView mode=label("МИКРОПОМОЩНИЦА",12,SOFT);mode.setLetterSpacing(0.10f);mode.setGravity(Gravity.CENTER);
   home.addView(mode,new LinearLayout.LayoutParams(-1,-2));
   if(compactWidget()){face.setVisibility(View.GONE);mode.setVisibility(View.GONE);}
-  status=label(speech.ready(chosen)?"Микрофон выключен. Нажми или удерживай кнопку микрофона.":"Чтобы говорить, сначала скачай модель.",16,FG);
+  status=label(modelReady()?"Микрофон выключен. Нажми или удерживай кнопку микрофона.":"Для голоса выбери модель. Текстовые команды уже работают.",16,FG);
   status.setGravity(Gravity.CENTER);status.setPadding(dp(8),dp(12),dp(8),dp(8));
   status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
   statusReply=new LinearLayout(this);statusReply.setGravity(Gravity.TOP);
@@ -132,12 +158,16 @@ public class MainActivity extends Activity {
   weatherChat=new LinearLayout(this);
   weatherChat.setOrientation(LinearLayout.VERTICAL);weatherChat.setVisibility(View.GONE);
   home.addView(weatherChat,new LinearLayout.LayoutParams(-1,-2));
+  onlineChat=new LinearLayout(this);
+  onlineChat.setOrientation(LinearLayout.VERTICAL);onlineChat.setVisibility(View.GONE);
+  onlineChat.setClickable(true);
   homeAir=new View(this);home.addView(homeAir,new LinearLayout.LayoutParams(-1,dp(9),1));
   if(compactWidget())homeAir.setVisibility(View.GONE);
   homeControls=new LinearLayout(this);homeControls.setOrientation(LinearLayout.VERTICAL);
   home.addView(homeControls,new LinearLayout.LayoutParams(-1,-2));
   LinearLayout controls=homeControls;
   model=label("",15,MUTED);model.setGravity(Gravity.CENTER);model.setPadding(dp(8),dp(4),dp(8),dp(7));controls.addView(model);
+  firstModelPicker=button(controls,"Выбрать офлайн-модель ▾",this::pickFirstModel);
   download=button(controls,"Скачать модель",this::confirmDownload);primary(download,74);
   progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
   progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
@@ -146,6 +176,7 @@ public class MainActivity extends Activity {
   controls.addView(progress,new LinearLayout.LayoutParams(-1,dp(10)));
   cancelDownload=button(controls,"Отменить загрузку",this::cancelDownload);
   buildComposer();
+  pages.addView(onlineChat,new FrameLayout.LayoutParams(-1,0,Gravity.TOP));
   TextView privacy=label("Запись только по нажатию",13,MUTED);privacy.setGravity(Gravity.CENTER);privacy.setPadding(0,dp(9),0,0);controls.addView(privacy);
 
   LinearLayout settings=pageContent(settingsPage);
@@ -182,6 +213,7 @@ public class MainActivity extends Activity {
   settingsRow(settingsHub,category(SettingsSection.LOOK,"Феечка и рабочий стол",SettingsCards.Icon.FAIRY),
    category(SettingsSection.SYSTEM,"Сгиб и разрешения",SettingsCards.Icon.DEVICE));
   settingsRow(settingsHub,setting("Последняя диктовка",()->safeStart(new Intent(this,DictationRecoveryActivity.class))));
+  settingsRow(settingsHub,setting("Быстрая настройка",this::showFirstSetup));
   settingsRow(settingsHub,setting("О приложении",()->ShadowAbout.show(this,settingsPage)));
   settingsHint(settingsHub,"Микрофон включается только по нажатию.");
   LinearLayout dictation=detail(SettingsSection.DICTATION,"Феечка печатает в выбранном поле, не выполняя команды телефона.");
@@ -193,16 +225,18 @@ public class MainActivity extends Activity {
    setting("Словарь диктовки",()->DictationDictionaryUi.show(this)));
   settingsRow(dictation,DictationFeedback.checkbox(this));
   settingsRow(dictation,DictationFeedback.keepCheckbox(this));
+   commandPrivacySetting=commandKeyboardPrivacyCheckbox();settingsRow(dictation,commandPrivacySetting);
   LinearLayout commands=detail(SettingsSection.COMMANDS,"Выбери приложения, добавь свои фразы или посмотри, что понимает Тень.");
   settingsRow(commands,setting("Мои команды",()->learned().show()),setting("Команды ассистента",()->OfflinePhoneActions.showHelp(this)));
   settingsRow(commands,setting("Приложения для команд",this::aliasSettings),setting("Проверить погоду",()->weather(null)));
+  settingsRow(commands,setting("Поиск в интернете",()->OnlineSearch.settings(this,getPreferences(MODE_PRIVATE))),setting("Читалка ответа",()->OnlineSearch.reader(this)));
   settingsRow(commands,setting("Разрешения для команд",()->PhonePermissionSettings.show(this)));
   LinearLayout models=detail(SettingsSection.MODELS,"После скачивания речь распознаётся на телефоне, без интернета.");
   downloadModelHint=settingsHint(models,"");
   modelSwitch=setting("Выбрать движок",this::chooseModel);settingsRow(models,modelSwitch);
   settingsDownload=setting("Скачать модель",()->{showSettings(false);confirmDownload();});
   install=setting("Подключить архив вручную",()->{
-   if(current!=null||downloadId()>0||preparing)return;importModel=chosen;
+   if(current!=null||downloadId()>0||preparing)return;importModel=activeModelSelected?chosen:firstModel;
    Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
    startActivityForResult(pick,PACK);
   });
@@ -219,9 +253,9 @@ public class MainActivity extends Activity {
   try{flexMode=ShadowFlex.Mode.valueOf(getPreferences(MODE_PRIVATE).getString("flexMode","AUTO"));}
   catch(IllegalArgumentException ignored){}
   paintFlex();
-  settingsRow(system,setting("Проверка доступов",()->ShadowAccessChecks.show(this,settingsPage,()->speech.ready(chosen),
+  settingsRow(system,setting("Проверка доступов",()->ShadowAccessChecks.show(this,settingsPage,()->modelReady(),
       ()->requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},ACCESS_MIC),
-      this::askRole,()->{showSettings(false);confirmDownload();})),flexButton);
+      this::askRole,()->{showSettings(false);confirmDownload();},this::toggleDictation)),flexButton);
   settingsHint(system,"В авторежиме Flex раскладка меняется по положению сгиба. Если телефон его не сообщает, выбери раскладку вручную.");
 
   settingsHint(system,"Аудио распознаётся на телефоне. Интернет-поиск открывается по подтверждению.");
@@ -236,6 +270,8 @@ public class MainActivity extends Activity {
   }
   updateModel();pages.setFocusableInTouchMode(true);pages.requestFocus();
   receiveWidgetAction(getIntent());
+  if(!compactWidget()&&widgetAction==null&&(b!=null?b.getBoolean("firstSetupOpen"):shouldOfferFirstSetup()))
+   pages.post(()->{if(!isFinishing()&&!isDestroyed()&&widgetAction==null)showFirstSetup();});
  }
  @Override protected void onNewIntent(Intent intent){
   super.onNewIntent(intent);
@@ -268,7 +304,7 @@ public class MainActivity extends Activity {
   if(current!=null)return;
   closeWeather();
   showSettings(false);
-  if(!speech.ready(chosen)){
+  if(!modelReady()){
    status.setText("Чтобы говорить, сначала скачай офлайн-модель.");
    return;
   }
@@ -282,11 +318,11 @@ public class MainActivity extends Activity {
  private void openWidgetDictation(){
   boolean micAllowed=checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;
   boolean enabled=dictationPrefs().getBoolean("enabled",false);
-  if(enabled&&micAllowed&&speech.ready(chosen)&&DictationOverlayService.isConnected()){
+  if(enabled&&micAllowed&&modelReady()&&DictationOverlayService.isConnected()){
    openWidgetDraft();return;
   }
   showSettings(true);
-  if(!speech.ready(chosen)){
+  if(!modelReady()){
    selectSettings(SettingsSection.MODELS);
    settingsNote.setText("Сначала скачай офлайн-модель для диктовки.");
    settingsNote.setVisibility(View.VISIBLE);return;
@@ -305,7 +341,7 @@ public class MainActivity extends Activity {
   widgetDraft=WidgetDictationDraft.open(this,new WidgetDictationDraft.Capture(){
    public String start(java.util.function.BiConsumer<String,String> done){
     if(!active||isDestroyed())return "Открой черновик, чтобы записать текст.";
-    if(!speech.ready(chosen))return "Сначала скачай офлайн-модель.";
+    if(!modelReady())return "Сначала скачай офлайн-модель.";
     if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
      return "Микрофон недоступен. Разреши его в настройках Android.";
     if(current!=null)return "Микрофон уже используется.";
@@ -336,6 +372,9 @@ public class MainActivity extends Activity {
    dictationPrefs().edit().putBoolean("enabled",false).apply();refreshDictationToggle();
    return;
   }
+  if(ShadowAccessChecks.serviceEnabled(this)&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
+   enableDictation();return;
+  }
   new AlertDialog.Builder(this).setTitle("Феечка возле клавиатуры")
    .setMessage("Для вставки текста Android попросит включить службу в «Специальных возможностях». Она используется только для диктовки: микрофон включается по нажатию. Настройка голосового ассистента от этого не меняется.")
    .setNegativeButton("Не сейчас",null).setPositiveButton("Продолжить",(d,w)->{
@@ -346,7 +385,7 @@ public class MainActivity extends Activity {
  }
  private void enableDictation(){
   dictationPrefs().edit().putBoolean("enabled",true).apply();refreshDictationToggle();
-  openDictationAccessibility();
+  if(!ShadowAccessChecks.serviceEnabled(this))openDictationAccessibility();
  }
  private int portraitSize(android.content.res.Configuration c){
   if(c.screenHeightDp>0&&c.screenHeightDp<450)return 104;
@@ -359,17 +398,30 @@ public class MainActivity extends Activity {
  private static final String[] FLEX_NAMES={"Авто","Выкл.","Сверху и снизу","Слева и справа"};
  private void paintFlex(){flexButton.setText("Режим Flex: "+FLEX_NAMES[flexMode.ordinal()]);}
  private void chooseFlex(){
-  new AlertDialog.Builder(this).setTitle("Режим Flex").setSingleChoiceItems(FLEX_NAMES,flexMode.ordinal(),(dialog,index)->{
-   flexMode=ShadowFlex.Mode.values()[index];getPreferences(MODE_PRIVATE).edit().putString("flexMode",flexMode.name()).apply();
-   paintFlex();queueFlexLayout();dialog.dismiss();
-  }).setNegativeButton("Отмена",null).show();
+  var choices=new java.util.ArrayList<CommandAppDialog.Choice>();
+  for(var mode:ShadowFlex.Mode.values()){
+   choices.add(new CommandAppDialog.Choice(FLEX_NAMES[mode.ordinal()],null,mode==flexMode,()->{
+    flexMode=mode;getPreferences(MODE_PRIVATE).edit().putString("flexMode",mode.name()).apply();
+    paintFlex();queueFlexLayout();
+   }));
+  }
+  CommandAppDialog.show(this,"Режим Flex",null,choices,new CommandAppDialog.Action("Отмена",false,null));
  }
  private void queueFlexLayout(){
   if(pages==null)return;
   pages.removeCallbacks(flexLayout);pages.post(flexLayout);
  }
  private void applyFlexLayout(){
-  if(face==null||pointer!=-1||pages.getWidth()==0||pages.getHeight()==0)return;
+  if(face==null||pages.getWidth()==0||pages.getHeight()==0)return;
+  if(pointer!=-1){
+   // During a held microphone gesture preserve the pane/row geometry. Only adjust
+   // the reserved cancel strip; the microphone itself keeps its screen position.
+   if(onlinePanel!=null&&lastDockPane!=null){
+    int dockHeight=positionComposer(lastDockPane);
+    placeOnlineCard(lastDockPane,lastSplitOnlinePane,dockHeight);
+   }
+   return;
+  }
   int[] origin=new int[2];pages.getLocationInWindow(origin);
   ShadowFlex.Panes pane=ShadowFlex.panes(flexMode,fold,origin[0],origin[1],
    pages.getWidth(),pages.getHeight(),dp(12),dp(92));
@@ -386,9 +438,12 @@ public class MainActivity extends Activity {
   }
   android.graphics.Rect full=new android.graphics.Rect(0,0,pages.getWidth(),pages.getHeight());
   android.graphics.Rect dockPane=split?pane.second:full;
+  lastDockPane=new android.graphics.Rect(dockPane);
+  lastSplitOnlinePane=split?new android.graphics.Rect(pane.first):null;
   int dockHeight=positionComposer(dockPane);
   android.graphics.Rect aboveDock=new android.graphics.Rect(dockPane.left,dockPane.top,dockPane.right,dockPane.bottom-dockHeight);
   flexPlace(homePage,split?pane.first:aboveDock);
+  placeOnlineCard(dockPane,lastSplitOnlinePane,dockHeight);
   flexPlace(controlsPage,split?aboveDock:null);
   // Settings stay on one side of the hinge, even when opened from Home.
   flexPlace(settingsPage,split?((long)pane.second.width()*pane.second.height()>=(long)pane.first.width()*pane.first.height()
@@ -399,6 +454,17 @@ public class MainActivity extends Activity {
   portrait=Math.max(dp(48),portrait);
   ViewGroup.LayoutParams lp=face.getLayoutParams();
   if(lp.width!=portrait||lp.height!=portrait){lp.width=lp.height=portrait;face.setLayoutParams(lp);}
+ }
+ private void placeOnlineCard(android.graphics.Rect dock,android.graphics.Rect separate,int dockHeight){
+  if(onlinePanel==null)return;
+  var area=separate!=null?separate:new android.graphics.Rect(dock.left,dock.top,dock.right,dock.bottom-dockHeight);
+  var card=OnlineViewport.bounds(area,compactWidget(),getResources().getDisplayMetrics().density);
+  flexPlace(onlineChat,card);
+  onlinePanel.fitHeight(card.height());
+ }
+ private void updateRecordingCancel(boolean recording){
+  cancel.setVisibility(recording?View.VISIBLE:(onlinePanel==null?View.INVISIBLE:View.GONE));
+  if(onlinePanel!=null)queueFlexLayout();
  }
  private void flexPlace(View v,android.graphics.Rect rect){
   int w=rect==null?-1:rect.width(),h=rect==null?-1:rect.height(),x=rect==null?0:rect.left,y=rect==null?0:rect.top;
@@ -444,7 +510,7 @@ public class MainActivity extends Activity {
   draft.setBackground(bubble(PANEL,20));composerRow.addView(draft,new LinearLayout.LayoutParams(0,dp(54),1));
   input=new EditText(this);input.setSingleLine(true);input.setHint("Напиши команду");input.setTextColor(FG);input.setHintTextColor(MUTED);
   input.setContentDescription("Команда помощнику");
-  input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND|android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+  applyCommandKeyboardPrivacy();
   input.setPadding(dp(12),0,dp(6),0);input.setBackgroundColor(android.graphics.Color.TRANSPARENT);
   input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(180)});
   draft.addView(input,new LinearLayout.LayoutParams(0,-1,1));
@@ -483,6 +549,14 @@ public class MainActivity extends Activity {
   int height=Math.max(1, Math.min(dp(compactWidget()?105:154),Math.min(available,Math.max(dp(82),available/2))));
   int cancelHeight=Math.min(dp(compactWidget()?36:44),Math.max(dp(32),height/3));
   int rowHeight=Math.max(1,height-cancelHeight-dp(2));
+  if(cancel.getVisibility()!=View.VISIBLE){
+   if(onlinePanel==null){
+    if(cancel.getVisibility()!=View.INVISIBLE)cancel.setVisibility(View.INVISIBLE);
+   }else{
+    if(cancel.getVisibility()!=View.GONE)cancel.setVisibility(View.GONE);
+    height=Math.max(1,height-cancelHeight);
+   }
+  }
   int fieldHeight=Math.min(dp(54),rowHeight);
   LinearLayout.LayoutParams card=(LinearLayout.LayoutParams)composerDraft.getLayoutParams();
   if(card.height!=fieldHeight){card.height=fieldHeight;composerDraft.setLayoutParams(card);}
@@ -537,12 +611,13 @@ public class MainActivity extends Activity {
  private void backSettings(){if(settingsSection==null)showSettings(false);else selectSettings(null);}
  private void showSettings(boolean open){
   if(widgetDictationHint!=null)widgetDictationHint.setVisibility(View.GONE);
-  if(open)closeWeather();
+  if(open){closeOnline();closeWeather();}
   if(open&&current!=null){abandon();status.setText("Запись отменена.");}
   hideKeyboard();settingsOpen=open;
   settingsPage.setVisibility(open?View.VISIBLE:View.GONE);homePage.setVisibility(open?View.GONE:View.VISIBLE);
   controlsPage.setVisibility(!open&&splitHome?View.VISIBLE:View.GONE);
   composer.setVisibility(open?View.GONE:View.VISIBLE);
+  onlineChat.setVisibility(!open&&onlinePanel!=null?View.VISIBLE:View.GONE);
   selectSettings(null);
   face.getRootView().announceForAccessibility(open?"Настройки":"Тень Евы");
  }
@@ -554,6 +629,7 @@ public class MainActivity extends Activity {
  }
  @Override public void onBackPressed(){
   if(settingsOpen){backSettings();return;}
+  if(onlinePanel!=null){if(!onlinePanel.goBack())closeOnline();return;}
   if(weatherChat.getVisibility()==View.VISIBLE){closeWeather();return;}
   if(input.hasFocus()){hideKeyboard();pages.requestFocus();return;}
   super.onBackPressed();
@@ -570,76 +646,351 @@ public class MainActivity extends Activity {
   try{return LocalSpeech.Model.valueOf(getPreferences(MODE_PRIVATE).getString("modelDownloadType","GIGA"));}
   catch(IllegalArgumentException ex){return LocalSpeech.Model.GIGA;}
  }
+ private LocalSpeech.Model storedActiveModel(){
+  var local=getPreferences(MODE_PRIVATE);
+  var mirror=dictationPrefs();
+  String saved=null,legacy=null;
+  try{saved=local.getString("engine",null);}catch(ClassCastException ignored){}
+  try{legacy=mirror.getString("engine",null);}catch(ClassCastException ignored){}
+  return ModelOnboarding.active(saved,legacy,LocalSpeech.bundled(ModelOnboarding.RECOMMENDED),speech::ready);
+ }
+ private boolean modelReady(){return activeModelSelected&&speech.ready(chosen);}
+ private void persistActiveModel(LocalSpeech.Model m){
+  getPreferences(MODE_PRIVATE).edit().putString("engine",m.name()).apply();
+  dictationPrefs().edit().putString("engine",m.name()).apply();
+ }
  private void updateModel(){
-  boolean yes=speech.ready(chosen), busy=downloadId()>0||preparing;
-  model.setText(busy?"Обработка модели":yes?"":chosen.label+" · загрузи один раз");
+  boolean yes=modelReady(),busy=downloadId()>0||preparing,selectedInstalled=speech.ready(firstModel);
+  model.setText(busy?"Проверяю или скачиваю модель…":yes?"":
+      ModelOnboarding.detail(firstModel,selectedInstalled,LocalSpeech.bundled(firstModel)));
   model.setVisibility(!yes||busy?View.VISIBLE:View.GONE);
-  String action="Скачать "+chosen.label+" · "+Math.round(chosen.archiveSize()/1000000.0)+" МБ";
+  firstModelPicker.setText("Модель: "+ModelOnboarding.title(firstModel)+"  ▾");
+  firstModelPicker.setContentDescription("Выбрать офлайн-модель: "+ModelOnboarding.title(firstModel));
+  firstModelPicker.setVisibility(!yes&&!busy?View.VISIBLE:View.GONE);
+  String action=selectedInstalled?"Использовать "+ModelOnboarding.title(firstModel):
+      "Скачать "+ModelOnboarding.title(firstModel)+" · "+ModelOnboarding.size(firstModel.archiveSize());
   download.setText(action);
   download.setVisibility(!yes&&!busy?View.VISIBLE:View.GONE);
   progress.setVisibility(busy?View.VISIBLE:View.GONE);
   cancelDownload.setVisibility(downloadId()>0&&!preparing?View.VISIBLE:View.GONE);
-  modelSwitch.setText("Модели · "+chosen.label);modelSwitch.setEnabled(!busy);
-  downloadModelHint.setText(busy?"Модель загружается или устанавливается. Ход загрузки виден на главном экране.":yes?chosen.label+" подключена.":"Выбранная модель ещё не установлена.");
-  settingsDownload.setText(action);settingsDownload.setEnabled(!busy);settingsDownload.setVisibility(yes?View.GONE:View.VISIBLE);
+  modelSwitch.setText(yes?"Модели · "+ModelOnboarding.title(chosen):"Выбрать офлайн-модель");
+  modelSwitch.setEnabled(!busy);
+  downloadModelHint.setText(busy?"Модель загружается или устанавливается. Для загрузки можно закрыть экран.":
+      yes?ModelOnboarding.title(chosen)+" подключена.":"Для голоса выбери офлайн-модель. Текстовые команды уже работают.");
+  settingsDownload.setText(action);
+  settingsDownload.setEnabled(!busy);settingsDownload.setVisibility(yes?View.GONE:View.VISIBLE);
   install.setVisibility(yes?View.GONE:View.VISIBLE);install.setEnabled(!busy);
   updateSendAction();
   if(current==null)mic.setEnabled(yes&&!busy);
+  refreshFirstSetup();
  }
 
- private void confirmDownload(){confirmDownload(chosen);}
+
+ private static final String PRIVATE_COMMAND_KEYBOARD="privateCommandKeyboard";
+ private boolean privateCommandKeyboard(){
+  return getPreferences(MODE_PRIVATE).getBoolean(PRIVATE_COMMAND_KEYBOARD,false);
+ }
+ private void applyCommandKeyboardPrivacy(){
+  if(input==null)return;
+  int options=android.view.inputmethod.EditorInfo.IME_ACTION_SEND;
+  if(privateCommandKeyboard())options|=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+  input.setImeOptions(options);
+  if(input.hasFocus()){
+   var ime=getSystemService(android.view.inputmethod.InputMethodManager.class);
+   if(ime!=null)ime.restartInput(input);
+  }
+ }
+ private CheckBox commandKeyboardPrivacyCheckbox(){
+  CheckBox row=new CheckBox(this);
+  row.setText("Не обучать клавиатуру на командах");
+  row.setTextColor(FG);row.setTextSize(15);
+  row.setButtonTintList(ColorStateList.valueOf(ACCENT));row.setMinHeight(dp(46));
+  row.setChecked(privateCommandKeyboard());
+  row.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+   public void onViewAttachedToWindow(View v){row.setChecked(privateCommandKeyboard());}
+   public void onViewDetachedFromWindow(View v){}
+  });
+  row.setOnCheckedChangeListener((view,enabled)->{
+   getPreferences(MODE_PRIVATE).edit().putBoolean(PRIVATE_COMMAND_KEYBOARD,enabled).apply();
+   applyCommandKeyboardPrivacy();
+  });
+  return row;
+ }
+
+ private boolean shouldOfferFirstSetup(){
+  if(getPreferences(MODE_PRIVATE).getBoolean("firstSetupSeen",false))return false;
+  try{
+   PackageInfo p=getPackageManager().getPackageInfo(getPackageName(),0);
+   return p.firstInstallTime==p.lastUpdateTime;
+  }catch(PackageManager.NameNotFoundException ignored){return false;}
+ }
+ private void showFirstSetup(){
+  if(firstSetup!=null)return;
+  if(modelReady()&&!getPreferences(MODE_PRIVATE).getBoolean("firstSetupSeen",false))firstModel=chosen;
+  hideKeyboard();
+  Dialog d=new Dialog(this);
+  d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+  LinearLayout root=new LinearLayout(this);
+  root.setOrientation(1);root.setPadding(dp(16),dp(12),dp(16),dp(10));root.setBackground(bubble(BG,22));
+  TextView h=label("Быстрая настройка",22,FG);
+  h.setTypeface(null,Typeface.BOLD);h.setAccessibilityHeading(true);root.addView(h);
+  ScrollView scroll=new ScrollView(this);
+  LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);
+  scroll.addView(panel,new ScrollView.LayoutParams(-1,-2));
+  root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+  settingsHint(panel,"Все шаги можно пропустить и вернуться к ним из настроек.");
+  section(panel,"Офлайн-распознавание","GigaAM v4 рекомендована для русской диктовки. Загрузку можно отложить.");
+  setupModelDetail=settingsHint(panel,"");
+  setupModelChoice=button(panel,"",this::pickFirstModel);
+  setupModelAction=button(panel,"",this::confirmDownload);
+   setupTransferStatus=settingsHint(panel,"");
+   setupTransferStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+   setupTransferProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+   setupTransferProgress.setMax(100);
+   setupTransferProgress.setProgressTintList(ColorStateList.valueOf(ACCENT));
+   setupTransferProgress.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+   panel.addView(setupTransferProgress,new LinearLayout.LayoutParams(-1,dp(10)));
+   setupTransferCancel=button(panel,"Отменить загрузку",this::cancelDownload);
+  section(panel,"Феечка у клавиатуры","Не зависит от системного помощника. Спецвозможности нужны для вставки текста. Микрофон включается по нажатию.");
+  setupKeyboardState=settingsHint(panel,"");
+  setupKeyboard=button(panel,"",()->{toggleDictation();refreshFirstSetup();});
+  button(panel,"Настроить доступ к вставке",this::openDictationAccessibility);
+   settingsHint(panel,"Переключатель серый? Если ты установил APK и доверяешь его источнику, "+
+      "открой сведения о «Тени Евы», нажми ⋮ → «Разрешить ограниченные настройки» "+
+      "(название зависит от телефона). Затем вернись в «Специальные возможности» и включи «Тень Евы». "+
+      "Этот доступ нужен только для Феечки у клавиатуры.");
+   button(panel,"Открыть сведения о «Тени Евы»",this::openOwnAppInfo);
+  button(panel,"Выбрать образ Феечки",()->DictationAppearance.show(this));
+  panel.addView(DictationFeedback.checkbox(this));
+  panel.addView(DictationFeedback.keepCheckbox(this));
+  panel.addView(commandKeyboardPrivacyCheckbox());
+  button(panel,"Остановка диктовки",()->DictationStopSettings.show(this));
+  section(panel,"Разрешения","Контакты, звонки и SMS нужны только для соответствующих команд.");
+  settingsHint(panel,"Android спросит по очереди: микрофон для диктовки, контакты для поиска номера и уведомления для статуса записи и загрузки. Любой запрос можно отклонить.");
+  setupAllPermissions=button(panel,"Выдать все разрешения",this::beginSetupPermissions);
+  setupPermissionStatus=settingsHint(panel,"");
+  setupPermissionStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+  settingsHint(panel,"Вставку текста и роль помощника Android нужно включить отдельно. Wi-Fi отдельного разрешения не требует: если нужно изменить состояние сети, Феечка откроет настройки.");
+  setupMic=button(panel,"",()->requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},ACCESS_MIC));
+  button(panel,"Разрешения для команд",()->PhonePermissionSettings.show(this));
+  setupRole=button(panel,"",this::askRole);
+  button(root,"Готово",d::dismiss);
+  d.setContentView(root);
+  firstSetup=d;
+  d.setOnDismissListener(ignored->{
+   if(firstSetup!=d)return;
+   firstSetup=null;
+   setupModelChoice=setupModelAction=setupMic=setupKeyboard=setupRole=null;
+   setupModelDetail=setupKeyboardState=setupTransferStatus=null;
+   setupAllPermissions=null;
+   setupPermissionStatus=null;
+   setupPermissionIndex=-1;
+   setupPermissionMessage="";
+    setupTransferProgress=null;
+    setupTransferCancel=null;
+   if(commandPrivacySetting!=null)commandPrivacySetting.setChecked(privateCommandKeyboard());
+   refreshDictationToggle();
+  });
+  d.show();
+  Window w=d.getWindow();
+  if(w!=null){
+   w.setBackgroundDrawableResource(android.R.color.transparent);
+   android.graphics.Rect visible=new android.graphics.Rect();
+   pages.getWindowVisibleDisplayFrame(visible);
+   int width=visible.width()>0?visible.width():getResources().getDisplayMetrics().widthPixels;
+   int height=visible.height()>0?visible.height():getResources().getDisplayMetrics().heightPixels;
+   w.setLayout(Math.min(dp(500),Math.max(dp(200),width-dp(22))),Math.max(dp(160),height-dp(30)));
+  }
+  getPreferences(MODE_PRIVATE).edit().putBoolean("firstSetupSeen",true).apply();
+  refreshFirstSetup();
+ }
+ private void refreshFirstSetup(){
+  if(firstSetup==null||setupModelChoice==null)return;
+  boolean busy=downloadId()>0||preparing;
+  boolean ready=speech.ready(firstModel),activeModel=ready&&modelReady()&&firstModel==chosen;
+  setupModelDetail.setText(ModelOnboarding.detail(firstModel,ready,LocalSpeech.bundled(firstModel)));
+   renderSetupTransfer();
+  setupModelChoice.setText("Модель: "+ModelOnboarding.title(firstModel)+" ▾");
+  setupModelChoice.setEnabled(!busy);
+  setupModelAction.setText(activeModel?"Модель уже используется":ready?"Использовать эту модель":"Скачать модель");
+  setupModelAction.setEnabled(!busy&&!activeModel);
+  boolean audio=checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;
+  boolean enabled=dictationPrefs().getBoolean("enabled",false),access=ShadowAccessChecks.serviceEnabled(this);
+  setupMic.setText(audio?"Микрофон: разрешён":"Разрешить микрофон");
+  setupMic.setEnabled(!audio&&setupPermissionIndex<0);
+  refreshSetupPermissions();
+  setupKeyboard.setText(enabled?"Выключить Феечку у клавиатуры":"Включить Феечку у клавиатуры");
+  setupKeyboardState.setText(!enabled?"У клавиатуры: выключена.":!audio?"Нужен доступ к микрофону.":!access?
+   "Осталось разрешить вставку в специальных возможностях Android.":!modelReady()?
+   "Чтобы начать диктовать, установи модель.":"Феечка включена. Появится при открытии клавиатуры.");
+  RoleManager roles=getSystemService(RoleManager.class);
+  boolean assistant=roles!=null&&roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT)&&roles.isRoleHeld(RoleManager.ROLE_ASSISTANT);
+  setupRole.setText(assistant?"Помощник Android: Тень Евы":"Выбрать помощника Android (необязательно)");
+ }
+ private void refreshSetupPermissions(){
+  if(setupAllPermissions==null||setupPermissionStatus==null)return;
+  boolean complete=SETUP_PERMISSIONS.stream().allMatch(p->checkSelfPermission(p.permission())==PackageManager.PERMISSION_GRANTED);
+  setupAllPermissions.setEnabled(setupPermissionIndex<0&&!complete);
+  setupAllPermissions.setText(complete?"Разрешения выданы":"Выдать все разрешения");
+  setupPermissionStatus.setText(setupPermissionMessage);
+  setupPermissionStatus.setVisibility(setupPermissionMessage.isEmpty()?View.GONE:View.VISIBLE);
+ }
+ private void beginSetupPermissions(){
+  if(firstSetup==null||setupPermissionIndex>=0)return;
+  setupPermissionIndex=0;
+  nextSetupPermission();
+ }
+ private void nextSetupPermission(){
+  if(firstSetup==null||setupPermissionIndex<0||isFinishing()||isDestroyed())return;
+  while(setupPermissionIndex<SETUP_PERMISSIONS.size()){
+   SetupPermission step=SETUP_PERMISSIONS.get(setupPermissionIndex);
+   if(checkSelfPermission(step.permission())==PackageManager.PERMISSION_GRANTED){setupPermissionIndex++;continue;}
+   setupPermissionMessage="Запрашиваю: "+step.label()+" ("+step.purpose()+").";
+   refreshSetupPermissions();
+   requestPermissions(new String[]{step.permission()},SETUP_PERMISSION);
+   return;
+  }
+  setupPermissionIndex=-1;
+  var missing=new ArrayList<String>();
+  for(var step:SETUP_PERMISSIONS)
+   if(checkSelfPermission(step.permission())!=PackageManager.PERMISSION_GRANTED)missing.add(step.label());
+  setupPermissionMessage=missing.isEmpty()?"Все запрошенные разрешения выданы.":
+      "Не выдано: "+String.join(", ",missing)+". Можно продолжить и разрешить позже в сведениях о приложении.";
+  refreshFirstSetup();
+ }
+ private void openOwnAppInfo(){
+   try{
+    startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        android.net.Uri.fromParts("package",getPackageName(),null)));
+   }catch(android.content.ActivityNotFoundException ex){
+    if(setupKeyboardState!=null)setupKeyboardState.setText("Открой настройки телефона → Приложения → Тень Евы.");
+   }
+  }
+  private void renderSetupTransfer(){
+   if(setupTransferStatus==null)return;
+   String text=modelTransferStatus;
+   if(text.isEmpty()&&downloadId()>0)text="Проверяю состояние загрузки "+ModelOnboarding.title(downloadModel())+"…";
+   if(text.isEmpty()&&preparing)text="Проверяю и устанавливаю модель…";
+   if(!text.contentEquals(setupTransferStatus.getText()))setupTransferStatus.setText(text);
+   setupTransferStatus.setVisibility(text.isEmpty()?View.GONE:View.VISIBLE);
+   boolean loading=modelTransferBusy||downloadId()>0||preparing;
+   setupTransferProgress.setVisibility(loading?View.VISIBLE:View.GONE);
+   setupTransferProgress.setIndeterminate(modelTransferPercent<0);
+   if(modelTransferPercent>=0)setupTransferProgress.setProgress(modelTransferPercent);
+   setupTransferCancel.setVisibility(downloadId()>0&&!preparing?View.VISIBLE:View.GONE);
+  }
+  private void setModelTransfer(String text,boolean busy,int percent){
+   modelTransferStatus=text;modelTransferBusy=busy;modelTransferPercent=percent;
+   status.setText(text);
+   progress.setIndeterminate(percent<0);
+   if(percent>=0)progress.setProgress(percent);
+   renderSetupTransfer();
+  }
+  private void pickFirstModel(){
+  if(modelChangeBlocked())return;
+  var rows=new ArrayList<CommandAppDialog.Choice>();
+  for(var m:ModelOnboarding.CATALOG){
+   String label=ModelOnboarding.title(m)+(m==ModelOnboarding.RECOMMENDED?" · Рекомендуется":"");
+   rows.add(new CommandAppDialog.Choice(label,ModelOnboarding.detail(m,speech.ready(m),LocalSpeech.bundled(m)),
+    firstModel==m,()->{firstModel=m;modelTransferStatus="";updateModel();}));
+  }
+  CommandAppDialog.show(this,"Выбрать офлайн-модель","Языки и размер указаны под каждой моделью.",rows,
+   new CommandAppDialog.Action("Отмена",false,null));
+ }
+ private void confirmDownload(){
+  if(modelChangeBlocked())return;
+  LocalSpeech.Model m=firstModel;
+  if(speech.ready(m)){
+   useModel(m);
+   setModelTransfer(ModelOnboarding.title(m)+" подключена. Можно говорить.",false,-1);
+  }else confirmDownload(m);
+ }
  private void confirmDownload(LocalSpeech.Model m){
   if(downloadId()>0||preparing||speech.ready(m))return;
-  new AlertDialog.Builder(this).setTitle("Скачать "+m.label+"?")
-    .setMessage("Архив: "+Math.round(m.archiveSize()/1000000.0)+" МБ. После установки интернет для команд не нужен."+(m!=chosen?" Чтобы переключиться, открой список моделей и нажми «Использовать».":""))
-    .setPositiveButton("По Wi-Fi",(d,w)->{showSettings(false);startDownload(m,false);}).setNeutralButton("Любая сеть",(d,w)->{showSettings(false);startDownload(m,true);}).setNegativeButton("Не сейчас",null).show();
+  String summary=ModelOnboarding.detail(m,false,false)+". После установки интернет для речи не нужен.";
+  if(modelReady())summary+=" Активная модель останется прежней.";
+  CommandAppDialog.show(this,"Скачать "+ModelOnboarding.title(m)+"?",summary,java.util.List.of(),
+   new CommandAppDialog.Action("По Wi-Fi",true,()->{showSettings(false);startDownload(m,false);}),
+   new CommandAppDialog.Action("Любая сеть",false,()->{showSettings(false);startDownload(m,true);}),
+   new CommandAppDialog.Action("Не сейчас",false,null));
  }
  private void startDownload(LocalSpeech.Model m,boolean mobile){
   if(downloadId()>0||preparing||speech.ready(m))return;
+  if(!modelReady())firstModel=m;
   long need=m.archiveSize()*2+32*1024*1024;
   for(long n:m.sizes)need+=n;
-  if(getNoBackupFilesDir().getUsableSpace()<need){status.setText("Мало места для распаковки. Нужно около "+((need+99999999)/100000000*100)+" МБ свободного места.");return;}
+  if(getNoBackupFilesDir().getUsableSpace()<need){setModelTransfer("Мало места для распаковки. Нужно около "+((need+99999999)/100000000*100)+" МБ свободного места.",false,-1);return;}
   try{
    long id=transfer.start(m,mobile);
    if(!getPreferences(MODE_PRIVATE).edit().putLong("modelDownloadId",id).putString("modelDownloadType",m.name()).commit()){
-    transfer.remove(id);status.setText("Не удалось сохранить загрузку. Попробуй ещё раз.");return;
+    transfer.remove(id);setModelTransfer("Не удалось сохранить загрузку. Попробуй ещё раз.",false,-1);return;
    }
-   status.setText("Запускаю загрузку…");updateModel();pollDownload();
-  }catch(RuntimeException e){status.setText("Не удалось запустить загрузку. Попробуй ещё раз или подключи готовый архив.");}
+   setModelTransfer("Запускаю загрузку "+ModelOnboarding.title(m)+"…",true,-1);updateModel();pollDownload();
+  }catch(RuntimeException e){setModelTransfer("Не удалось запустить загрузку. Попробуй ещё раз или подключи готовый архив.",false,-1);}
  }
  private void clearDownload(long id){
   if(id>0&&downloadId()==id){transfer.remove(id);getPreferences(MODE_PRIVATE).edit().remove("modelDownloadId").remove("modelDownloadType").commit();}
  }
- private void cancelDownload(){if(preparing)return;clearDownload(downloadId());status.setText("Загрузка отменена.");updateModel();}
+ private void cancelDownload(){if(preparing)return;clearDownload(downloadId());setModelTransfer("Загрузка отменена.",false,-1);updateModel();}
  private void pollDownload(){
   long id=downloadId();if(id<=0||preparing)return;
   try{
    ModelDownload.State st=transfer.query(id);
-   if(st==null||st.status()==DownloadManager.STATUS_FAILED){clearDownload(id);status.setText(ModelDownload.explanation(st));updateModel();return;}
+   if(st==null||st.status()==DownloadManager.STATUS_FAILED){clearDownload(id);setModelTransfer(ModelDownload.explanation(st),false,-1);updateModel();return;}
    if(st.status()==DownloadManager.STATUS_SUCCESSFUL){
     var uri=transfer.uri(id);
-    if(uri==null){clearDownload(id);status.setText("Скачанный архив не открылся. Попробуй ещё раз.");updateModel();return;}
+    if(uri==null){clearDownload(id);setModelTransfer("Скачанный архив не открылся. Попробуй ещё раз.",false,-1);updateModel();return;}
     prepareArchive(uri,downloadModel(),id);return;
    }
-   if(st.status()==DownloadManager.STATUS_PAUSED){progress.setIndeterminate(true);status.setText(ModelDownload.explanation(st));return;}
-   if(st.total()>0){
-    int percent=(int)Math.max(0,Math.min(100,st.bytes()*100/st.total()));progress.setIndeterminate(false);progress.setProgress(percent);
-    status.setText("Скачиваю "+downloadModel().label+" · "+percent+"%");
-   }else{progress.setIndeterminate(true);status.setText("Подключаюсь к серверу моделей…");}
-  }catch(RuntimeException ex){clearDownload(id);status.setText("Загрузчик Android недоступен. Можно подключить готовый архив.");updateModel();}
+   showDownloadState(st,downloadModel());
+  }catch(RuntimeException ex){clearDownload(id);setModelTransfer("Загрузчик Android недоступен. Можно подключить готовый архив.",false,-1);updateModel();}
  }
- private static final Object INSTALL_LOCK=new Object();
+ private void showDownloadState(ModelDownload.State st,LocalSpeech.Model m){
+   String name=ModelOnboarding.title(m);
+   int percent=st.total()>0?(int)Math.max(0,Math.min(100,st.bytes()*100/st.total())):-1;
+   if(st.status()==DownloadManager.STATUS_PAUSED){
+    setModelTransfer(name+" · "+ModelDownload.explanation(st),true,percent);
+   }else if(st.status()==DownloadManager.STATUS_PENDING){
+    setModelTransfer(name+" · Загрузка в очереди Android…",true,percent);
+   }else if(percent>=0){
+    setModelTransfer("Скачиваю "+name+" · "+percent+"% · "+
+        ModelOnboarding.size(st.bytes())+" из "+ModelOnboarding.size(st.total()),true,percent);
+   }else{
+    setModelTransfer(name+" · Подключаюсь к серверу моделей…",true,-1);
+   }
+  }
+  private static final Object INSTALL_LOCK=new Object();
  private void prepareArchive(android.net.Uri uri,LocalSpeech.Model requested,long download){
-  if(preparing||(download<=0&&downloadId()>0))return;
-  preparing=true;updateModel();progress.setIndeterminate(true);status.setText("Проверяю и устанавливаю "+requested.label+"…");
+  if(preparing||isDestroyed()||(download<=0&&downloadId()>0))return;
+     preparing=true;
+   setModelTransfer("Архив готов. Проверяю и устанавливаю "+ModelOnboarding.title(requested)+"…",true,-1);
+   updateModel();
   io.execute(()->{
-   String msg;
-   try{synchronized(INSTALL_LOCK){speech.installArchive(getApplicationContext(),uri,requested);}msg=requested.label+" готова. Теперь можно нажать «Говорить».";}
-   catch(Exception|LinkageError ex){msg=ex instanceof java.io.IOException?ex.getMessage():"Не получилось установить модель. Попробуй скачать ещё раз.";}
-   final String s=msg;
+   String failure=null;
+   boolean verified=false;
+   try{
+    synchronized(INSTALL_LOCK){speech.installArchive(getApplicationContext(),uri,requested);}
+    verified=speech.ready(requested);
+    if(!verified)failure="Android не подтвердил установку модели.";
+   }catch(Exception|LinkageError ex){failure=ex instanceof java.io.IOException&&ex.getMessage()!=null?ex.getMessage():
+       "Не получилось установить модель. Попробуй скачать ещё раз.";}
+   final String error=failure;
+   final boolean installed=verified;
    runOnUiThread(()->{
     clearDownload(download);
-    if(!isDestroyed()){preparing=false;status.setText(s);updateModel();if(speech.ready(requested)){face.happy();if(requested!=chosen)status.setText(requested.label+" скачана. Чтобы включить, открой «Настройки → Модели» и нажми «Использовать».");}}
+    LocalSpeech.Model saved=storedActiveModel();
+    LocalSpeech.Model next=ModelOnboarding.afterInstall(saved,requested,installed);
+    if(installed&&next==requested)persistActiveModel(requested);
+    if(isDestroyed())return;
+    preparing=false;
+    if(installed){
+     if(next!=null&&(next!=chosen||!activeModelSelected))useModel(next);
+     String name=ModelOnboarding.title(requested);
+     setModelTransfer(next==requested?name+" подключена. Теперь можно пользоваться голосовыми командами.":
+       name+" установлена. Активную модель не меняла. Для смены открой «Модели» и нажми «Использовать».",false,-1);
+     face.happy();
+    }else setModelTransfer(error,false,-1);
+    updateModel();
    });
   });
  }
@@ -650,19 +1001,19 @@ public class MainActivity extends Activity {
   var scroll=new ScrollView(this);scroll.addView(content);
   var dialog=new AlertDialog.Builder(this).setTitle("Модели распознавания").setView(scroll)
     .setNegativeButton("Закрыть",null).create();
-  for(var m:LocalSpeech.Model.values()){
-   boolean installed=speech.ready(m),selected=chosen==m;
+  for(var m:ModelOnboarding.CATALOG){
+   boolean installed=speech.ready(m),selected=activeModelSelected&&chosen==m;
    String capacity=installed ? formatMb(m.installedSize())+" на устройстве"
       : formatMb(m.archiveSize())+" загрузка";
    String state=(selected?"Выбрана · ":"")+(installed?"Скачана":"Не скачана");
-   section(content,m.label,m.description()+"\n"+state+" · "+capacity);
+   section(content,ModelOnboarding.title(m)+(m==ModelOnboarding.RECOMMENDED?" · Рекомендуется":""),m.description()+"\n"+(LocalSpeech.bundled(m)?"Встроена · работает без загрузки":state+" · "+capacity));
    if(installed){
     if(!selected){
      button(content,"Использовать "+m.label,()->{
       if(modelChangeBlocked()||!speech.ready(m))return;
       useModel(m);dialog.dismiss();
      });
-     button(content,"Удалить "+m.label,()->{dialog.dismiss();confirmDeleteModel(m);});
+     if(!LocalSpeech.bundled(m))button(content,"Удалить "+m.label,()->{dialog.dismiss();confirmDeleteModel(m);});
     }
    }else button(content,"Скачать "+m.label,()->{dialog.dismiss();confirmDownload(m);});
   }
@@ -675,18 +1026,18 @@ public class MainActivity extends Activity {
   return true;
  }
  private void useModel(LocalSpeech.Model m){
-  chosen=m;
-  getPreferences(MODE_PRIVATE).edit().putString("engine",m.name()).apply();
-  dictationPrefs().edit().putString("engine",m.name()).apply();
+  if(!speech.ready(m))return;
+  chosen=m;activeModelSelected=true;
+  persistActiveModel(m);
   io.execute(speech::close);
   updateModel();
  }
  private void confirmDeleteModel(LocalSpeech.Model m){
-  if(m==chosen||!speech.ready(m)||modelChangeBlocked())return;
+  if((activeModelSelected&&m==chosen)||LocalSpeech.bundled(m)||!speech.ready(m)||modelChangeBlocked())return;
   new AlertDialog.Builder(this).setTitle("Удалить "+m.label+"?")
    .setMessage("Освободится около "+formatMb(m.installedSize())+". Активная модель и словарь не изменятся. Позже эту модель можно скачать снова.")
    .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{
-    if(m==chosen||!speech.ready(m)||modelChangeBlocked())return;
+    if((activeModelSelected&&m==chosen)||LocalSpeech.bundled(m)||!speech.ready(m)||modelChangeBlocked())return;
     Object lease=new Object();
     if(!MicLease.acquire(lease)){
      Toast.makeText(this,"Сначала заверши запись или распознавание.",Toast.LENGTH_SHORT).show();
@@ -712,7 +1063,7 @@ public class MainActivity extends Activity {
    }).show();
  }
 
- @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(importModel!=null)out.putString("importModel",importModel.name());out.putBoolean("settingsOpen",settingsOpen);if(settingsSection!=null)out.putString("settingsSection",settingsSection.name());}
+ @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("firstModel",firstModel.name());if(importModel!=null)out.putString("importModel",importModel.name());out.putBoolean("settingsOpen",settingsOpen);out.putBoolean("firstSetupOpen",firstSetup!=null&&firstSetup.isShowing());if(settingsSection!=null)out.putString("settingsSection",settingsSection.name());}
  private void pinFairy(){
   var widgets=getSystemService(android.appwidget.AppWidgetManager.class);
   if(widgets!=null&&widgets.isRequestPinAppWidgetSupported()){
@@ -821,33 +1172,45 @@ public class MainActivity extends Activity {
   ensureVoice();if(voice!=null)voice.speak(line,options);
  }
  private boolean handleOnline(String raw){
-  String t=Commands.stripCourtesy(raw);
-  var q=java.util.regex.Pattern.compile("^(?:поищи|найди|поищи пожалуйста) в интернете (.+)$").matcher(t);
-  if(q.matches()){
-   String words=q.group(1).trim();
-   if(words.isEmpty())return true;
-   new AlertDialog.Builder(this).setTitle("Поиск в интернете")
-    .setMessage("Отправить в поиск только этот текст?\\n\\n"+words)
-    .setNegativeButton("Отмена",null).setPositiveButton("Открыть поиск",(d,w)->{
-     var link=new android.net.Uri.Builder().scheme("https").authority("www.google.com").path("/search").appendQueryParameter("q",words).build();
-     if(!safeStart(new Intent(Intent.ACTION_VIEW,link)))status.setText("Не нашла браузер для поиска.");
-    }).show();
-   return true;
-  }
+  if(OnlineSearchRoute.reader(raw)){OnlineSearch.reader(this);return true;}
+  var request=OnlineSearchRoute.parse(raw);
+  if(request!=null){OnlineSearch.confirm(this,getPreferences(MODE_PRIVATE),request,this::openOnline);return true;}
   var weatherRequest=WeatherPlaces.command(raw);
   if(weatherRequest!=null){
-   if(weatherRequest.chooseCity())weather(null);
-   else if("москва".equalsIgnoreCase(weatherRequest.city()))weather(WeatherData.City.MOSCOW);
-   else if("люберцы".equalsIgnoreCase(weatherRequest.city()))weather(WeatherData.City.LYUBERTSY);
-   else weatherCityPicker(weatherRequest.city());
+   var period=weatherRequest.period();
+   if(weatherRequest.chooseCity())weather(null,period);
+   else if("москва".equalsIgnoreCase(weatherRequest.city()))weather(WeatherData.City.MOSCOW,period);
+   else if("люберцы".equalsIgnoreCase(weatherRequest.city()))weather(WeatherData.City.LYUBERTSY,period);
+   else weatherCityPicker(weatherRequest.city(),period);
    return true;
   }
   return false;
  }
- private void weather(WeatherData.City city){
+ private void openOnline(OnlineSearchRoute.Provider provider,String question){
+  if(isFinishing()||isDestroyed()||!active)return;
+  if(settingsOpen)showSettings(false);
+  closeOnline();closeWeather();hideKeyboard();
+  statusReply.setVisibility(View.GONE);
+  if(this instanceof WidgetAssistantActivity widget)widget.onlineSize(true);
+  onlinePanel=new OnlineSearchPanel(this,provider,question,this::closeOnline);
+  onlineChat.addView(onlinePanel,new LinearLayout.LayoutParams(-1,-1));
+  onlineChat.setVisibility(View.VISIBLE);
+  queueFlexLayout();
+ }
+ private void closeOnline(){
+  if(onlinePanel==null)return;
+  onlinePanel.close();onlinePanel=null;
+  onlineChat.removeAllViews();onlineChat.setVisibility(View.GONE);
+  if(weatherChat.getVisibility()!=View.VISIBLE)statusReply.setVisibility(View.VISIBLE);
+  if(this instanceof WidgetAssistantActivity widget)widget.onlineSize(false);
+  queueFlexLayout();
+ }
+ private void weather(WeatherData.City city){weather(city,WeatherData.Period.NOW);}
+ private void weather(WeatherData.City city,WeatherData.Period period){
   if(!active||current!=null)return;
-  if(city==null){weatherCityPicker(null);return;}
-  weatherForecast(city.label(),city.name(),()->WeatherData.fetch(city));
+  if(city==null){weatherCityPicker(null,period);return;}
+  String cache=period==WeatherData.Period.NOW?city.name():city.name()+"_"+period.name();
+  weatherForecast(city.label(),cache,period,()->WeatherData.summary(city,period));
  }
  private boolean currentWeather(int ticket){
   return active&&!isDestroyed()&&!settingsOpen&&weatherTicket==ticket&&weatherChat.getVisibility()==View.VISIBLE;
@@ -859,9 +1222,10 @@ public class MainActivity extends Activity {
   if(stopped!=null&&stopped==current)abandon();
   weatherChat.setVisibility(View.GONE);weatherChat.removeAllViews();
   statusReply.setVisibility(View.VISIBLE);
-  status.setText(speech.ready(chosen)?"Готова слушать.":"Чтобы говорить, сначала скачай модель.");
+  status.setText(modelReady()?"Готова слушать.":"Чтобы говорить, сначала скачай модель.");
  }
  private int openWeather(){
+  closeOnline();
   if(settingsOpen)showSettings(false);
   hideKeyboard();
   int ticket=++weatherTicket;
@@ -906,16 +1270,16 @@ public class MainActivity extends Activity {
   link.setFocusable(true);link.setOnClickListener(v->safeStart(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(WeatherData.SOURCE_URL))));
   parent.addView(link,new LinearLayout.LayoutParams(-1,-2));
  }
- private void weatherCityPicker(String directCity){
+ private void weatherCityPicker(String directCity,WeatherData.Period period){
   if(!active||current!=null)return;
   int ticket=openWeather();
-  var panel=weatherBubble("Погода");
+  var panel=weatherBubble(period.label);
   weatherLine(panel,"В каком городе? Назови его или набери. Для поиска и прогноза нужен интернет.");
   var favorites=new LinearLayout(this);favorites.setOrientation(LinearLayout.HORIZONTAL);panel.addView(favorites);
   for(WeatherData.City city:WeatherData.City.values()){
    var slot=new LinearLayout(this);slot.setPadding(dp(2),0,dp(2),0);
    favorites.addView(slot,new LinearLayout.LayoutParams(0,-2,1));
-   button(slot,city.label(),()->{if(currentWeather(ticket)&&current==null)weather(city);});
+   button(slot,city.label(),()->{if(currentWeather(ticket)&&current==null)weather(city,period);});
   }
   var cityName=new EditText(this);
   cityName.setTextColor(FG);cityName.setHintTextColor(MUTED);cityName.setTextSize(16);
@@ -951,10 +1315,10 @@ public class MainActivity extends Activity {
      if(result==null){info.setText("Не удалось найти город. Проверь интернет.");return;}
      if(result.isEmpty()){info.setText("Город не найден. Проверь написание или добавь область.");return;}
      var exact=auto?WeatherPlaces.uniqueExact(query,result):null;
-     if(exact!=null&&current==null){weatherForecast(exact.label(),null,()->WeatherData.fetch(exact));return;}
+     if(exact!=null&&current==null){weatherForecast(exact.label(),null,period,()->WeatherData.summary(exact,period));return;}
      info.setText("Выбери нужный город:");
      for(var place:result)button(outcomes,place.label(),()->{
-      if(currentWeather(ticket)&&current==null)weatherForecast(place.label(),null,()->WeatherData.fetch(place));
+      if(currentWeather(ticket)&&current==null)weatherForecast(place.label(),null,period,()->WeatherData.summary(place,period));
      });
     });
    });
@@ -971,7 +1335,7 @@ public class MainActivity extends Activity {
     stopVoice(current);voiceEntry[0].setEnabled(false);info.setText("Распознаю название…");return;
    }
    if(weatherLoading||current!=null)return;
-   if(!speech.ready(chosen)){info.setText("Сначала установи модель. Город можно ввести вручную.");return;}
+   if(!modelReady()){info.setText("Сначала установи модель. Город можно ввести вручную.");return;}
    if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
     info.setText("Разреши микрофон и нажми «Сказать город» ещё раз.");
     requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},8);return;
@@ -992,10 +1356,11 @@ public class MainActivity extends Activity {
   button(panel,"Свернуть",this::closeWeather);
   if(directCity!=null)cityName.post(()->{if(currentWeather(ticket))find.run();});
  }
- private void weatherForecast(String cityLabel,String cachedCity,java.util.concurrent.Callable<WeatherData> lookup){
+ private void weatherForecast(String cityLabel,String cachedCity,WeatherData.Period period,java.util.concurrent.Callable<String> lookup){
   if(!active||current!=null)return;
   int ticket=openWeather();
-  var pending=weatherBubble(cityLabel);
+  String title=period==WeatherData.Period.NOW?cityLabel:period.label+" · "+cityLabel;
+  var pending=weatherBubble(title);
   weatherLine(pending,"Проверяю погоду…");
   button(pending,"Свернуть",this::closeWeather);
   weatherLoading=true;
@@ -1003,7 +1368,7 @@ public class MainActivity extends Activity {
    String content;boolean fromCache=false;
    var prefs=getPreferences(MODE_PRIVATE);
    try{
-    content=lookup.call().summary();
+    content=lookup.call();
     if(cachedCity!=null)prefs.edit().putString("weather_"+cachedCity,content)
         .putLong("weather_time_"+cachedCity,System.currentTimeMillis()).apply();
    }catch(Exception ex){
@@ -1020,10 +1385,10 @@ public class MainActivity extends Activity {
    runOnUiThread(()->{
     if(!currentWeather(ticket)||current!=null)return;
     weatherLoading=false;
-    var answer=weatherBubble(cityLabel);
+    var answer=weatherBubble(title);
     weatherLine(answer,announced);
     weatherLink(answer);
-    button(answer,"Другой город",()->weatherCityPicker(null));
+    button(answer,"Другой город",()->weatherCityPicker(null,period));
     button(answer,"Свернуть",this::closeWeather);
     if(!stale)speakIfPossible(cityLabel+". "+announced.replace('\n',' '));
    });
@@ -1209,7 +1574,7 @@ public class MainActivity extends Activity {
    return;
   }
   if(request!=PACK||result!=RESULT_OK||data==null||data.getData()==null)return;
-  final LocalSpeech.Model requested=importModel==null?chosen:importModel;importModel=null;
+  final LocalSpeech.Model requested=importModel==null?(activeModelSelected?chosen:firstModel):importModel;importModel=null;
   prepareArchive(data.getData(),requested,-1);
  }
  private static final class Voice {
@@ -1250,7 +1615,7 @@ public class MainActivity extends Activity {
   v.stop=true;face.listening(false);mic.processing();mic.setEnabled(false);status.setText("Распознаю…");
  }
  private void microphone(){
-  if(!active||!speech.ready(chosen))return;
+  if(!active||!modelReady())return;
   if(current!=null){stopVoice(current);return;}
   if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC);return;
@@ -1259,12 +1624,12 @@ public class MainActivity extends Activity {
  }
  private Voice startVoice(boolean auto){closeWeather();return startVoice(auto,null);}
  private Voice startVoice(boolean auto,java.util.function.BiConsumer<String,String> resultHandler){
-  if(!active||(compactWidget()&&(!hasWindowFocus()||!widgetUnlocked()))||!speech.ready(chosen)||current!=null||checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)return null;
+  if(!active||(compactWidget()&&(!hasWindowFocus()||!widgetUnlocked()))||!modelReady()||current!=null||checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)return null;
   if(voice!=null)voice.stop();
   Voice v=new Voice();
   if(!MicLease.acquire(v)){status.setText("Микрофон уже занят диктовкой.");return null;}
   v.auto=auto;v.animateTalk=resultHandler==null;current=v;face.listening(true);final int stage=generation.incrementAndGet();final LocalSpeech.Model engine=chosen;
-  mic.recording(v.animateTalk?()->v.wave:null);cancel.setVisibility(View.VISIBLE);updateSendAction();
+  mic.recording(v.animateTalk?()->v.wave:null);updateRecordingCancel(true);updateSendAction();
   status.setText(auto?"Слушаю. Пауза завершит запись; можно нажать ещё раз.":"Слушаю. Если держишь кнопку, отпусти в конце фразы.");
   io.execute(()->{
    String heard="",error=null;
@@ -1314,7 +1679,20 @@ public class MainActivity extends Activity {
   }finally{v.wave=0;if(started)try{recorder.stop();}catch(IllegalStateException ignored){}recorder.release();Arrays.fill(samples,(short)0);Arrays.fill(buf,0f);}
  }
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
-  super.onRequestPermissionsResult(r,p,g);
+  super.onRequestPermissionsResult(r,p,g);refreshFirstSetup();
+  if(r==SETUP_PERMISSION){
+   if(setupPermissionIndex>=0){
+    if(p.length==0||g.length==0){
+     setupPermissionIndex=-1;
+     setupPermissionMessage="Запрос прерван. Можно продолжить настройку или повторить.";
+     refreshSetupPermissions();
+    }else{
+     setupPermissionIndex++;
+     ui.post(this::nextSetupPermission);
+    }
+   }
+   return;
+  }
   if(ShadowContacts.permissionResult(this,r,g))return;
   if(r==ACCESS_MIC){
    status.setText(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED?"Микрофон разрешён.":"Микрофон не разрешён. Разрешение можно изменить в карточке приложения.");
@@ -1327,11 +1705,11 @@ public class MainActivity extends Activity {
   }
   if(r==MIC)status.setText(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED?"Разрешение получено. Нажми на микрофон.":"Доступ к микрофону не выдан. Можно вводить команды текстом.");
  }
- private void resetMic(){face.listening(false);mic.idle();mic.setEnabled(speech.ready(chosen));cancel.setVisibility(View.INVISIBLE);updateSendAction();}
+ private void resetMic(){face.listening(false);mic.idle();mic.setEnabled(modelReady());updateRecordingCancel(false);updateSendAction();}
  private void abandon(){pointer=-1;pressStarted=null;pressExisting=null;mic.setPressed(false);generation.incrementAndGet();Voice v=current;if(v!=null){v.abort=true;v.stop=true;current=null;}resetMic();}
- @Override protected void onResume(){super.onResume();active=true;face.awake(true);if(voiceEnabled())ensureVoice();ui.removeCallbacks(monitor);ui.post(monitor);ui.post(this::tryWidgetAction);}
- @Override protected void onPause(){active=false;widgetAction=null;weatherTicket++;if(weatherLoading||weatherVoice!=null)closeWeather();if(voice!=null)voice.stop();face.awake(false);ui.removeCallbacks(monitor);boolean was=current!=null;abandon();if(widgetDraft!=null)widgetDraft.paused();if(was)status.setText("Запись прервана: окно было закрыто.");super.onPause();}
- @Override protected void onDestroy(){if(widgetDraft!=null){widgetDraft.close();widgetDraft=null;}io.execute(speech::close);io.shutdown();network.shutdownNow();if(voice!=null){voice.close();voice=null;}super.onDestroy();}
+ @Override protected void onResume(){super.onResume();active=true;refreshFirstSetup();if(onlinePanel!=null)onlinePanel.resumed();face.awake(true);if(voiceEnabled())ensureVoice();ui.removeCallbacks(monitor);ui.post(monitor);ui.post(this::tryWidgetAction);}
+ @Override protected void onPause(){active=false;if(onlinePanel!=null)onlinePanel.paused();widgetAction=null;weatherTicket++;if(weatherLoading||weatherVoice!=null)closeWeather();if(voice!=null)voice.stop();face.awake(false);ui.removeCallbacks(monitor);boolean was=current!=null;abandon();if(widgetDraft!=null)widgetDraft.paused();if(was)status.setText("Запись прервана: окно было закрыто.");super.onPause();}
+ @Override protected void onDestroy(){if(firstSetup!=null)firstSetup.dismiss();if(onlinePanel!=null){onlinePanel.close();onlinePanel=null;}if(widgetDraft!=null){widgetDraft.close();widgetDraft=null;}io.execute(speech::close);io.shutdown();network.shutdownNow();if(voice!=null){voice.close();voice=null;}super.onDestroy();}
  private boolean safeStart(Intent i){try{startActivity(i);return true;}catch(ActivityNotFoundException|SecurityException ex){return false;}}
  private boolean torchAction(Commands.Command c){return c.kind()==Commands.Kind.ON||c.kind()==Commands.Kind.OFF;}
  private String findTorch(CameraManager cameras)throws CameraAccessException{
@@ -1391,7 +1769,7 @@ public class MainActivity extends Activity {
    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},ACCESS_MIC);
    return new LearnedCommands.CaptureResult("Разреши микрофон и снова нажми «Сказать фразу».",null);
   }
-  if(!speech.ready(chosen))return new LearnedCommands.CaptureResult("Сначала загрузи модель распознавания. Фразу также можно набрать.",null);
+  if(!modelReady())return new LearnedCommands.CaptureResult("Сначала загрузи модель распознавания. Фразу также можно набрать.",null);
   hideKeyboard();
   Voice trainingVoice=startVoice(true,outcome);
   if(trainingVoice==null)return new LearnedCommands.CaptureResult("Микрофон уже занят или сейчас недоступен.",null);
@@ -1412,11 +1790,39 @@ public class MainActivity extends Activity {
   };
   runDeviceSequence(List.of(new Commands.Command(kind,0,0,"")));
  }
+ private void showAlarmConfirmation(Commands.Command c){
+  String time=String.format(Locale.ROOT,"%02d:%02d",c.hour(),c.minute());
+  boolean tomorrow=AlarmVoice.TOMORROW.equals(c.name());
+  var now=java.time.LocalDateTime.now();
+  var target=tomorrow?now.toLocalDate().plusDays(1):null;
+  var dialog=new AlertDialog.Builder(this).setTitle(tomorrow?"Будильник завтра в "+time+"?":"Будильник на "+time+"?")
+     .setNegativeButton("Отмена",null);
+  if(tomorrow)dialog.setMessage("Если обычный будильник на это время сработал бы сегодня, открою «Часы» без установки. Выбери дату вручную, если «Часы» это поддерживают.");
+  dialog.setPositiveButton("Открыть в Часах",(d,b)->{
+   if(target!=null&&!AlarmVoice.isNextOccurrence(java.time.LocalDateTime.now(),target,c.hour(),c.minute())){
+    status.setText(safeStart(new Intent(AlarmClock.ACTION_SHOW_ALARMS))?
+        "Будильник не ставила. Если «Часы» поддерживают выбор даты, укажи "+target.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))+" в "+time+".":
+        "Будильник не ставила: не удалось открыть приложение «Часы».");
+    return;
+   }
+   var i=new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR,c.hour())
+       .putExtra(AlarmClock.EXTRA_MINUTES,c.minute()).putExtra(AlarmClock.EXTRA_SKIP_UI,false);
+   status.setText(safeStart(i)?"Передала "+time+" приложению «Часы». Проверь время и день срабатывания.":
+       "Не нашла приложение, которое принимает будильники.");
+  }).show();
+ }
+
  private void runCommand(String raw){
   if(!active||current!=null||raw.length()>180)return;
   closeWeather();
   String training=LearnedCommands.training(raw);
   if(training!=null){learned().teach(training);return;}
+  OfflineCalculator.Result calculation=OfflineCalculator.tryCalculate(raw);
+  if(calculation!=null){
+   status.setText(calculation.text());
+   if(calculation.success()){face.happy();speakIfPossible(calculation.text());}
+   return;
+  }
   if(handleOnline(raw)||OfflinePhoneActions.handle(this,raw,status::setText,this::speakIfPossible)||handlePhone(raw))return;
   List<Commands.Command> parsed=Commands.parseSequence(raw);
   if(learned().dispatch(raw,parsed))return;
@@ -1426,14 +1832,7 @@ public class MainActivity extends Activity {
   try{
    switch(c.kind()){
     case ON,OFF,UP,DOWN,MUTE,VOLUME -> runDeviceSequence(parsed);
-    case ALARM -> {
-     String time=String.format(Locale.ROOT,"%02d:%02d",c.hour(),c.minute());
-     new AlertDialog.Builder(this).setTitle("Будильник на "+time+"?").setNegativeButton("Отмена",null)
-      .setPositiveButton("Открыть в Часах",(d,b)->{
-       var i=new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR,c.hour()).putExtra(AlarmClock.EXTRA_MINUTES,c.minute()).putExtra(AlarmClock.EXTRA_SKIP_UI,false);
-       status.setText(safeStart(i)?"Передала время приложению «Часы».":"На устройстве нет приложения, которое принимает будильники.");
-      }).show();
-    }
+    case ALARM -> showAlarmConfirmation(c);
     case APP -> {
      var pm=getPackageManager();var query=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);var matches=new LinkedHashMap<String,ResolveInfo>();
      for(ResolveInfo info:pm.queryIntentActivities(query,0)){String title=info.loadLabel(pm).toString();if(Commands.normalize(title).equals(c.name()))matches.put(info.activityInfo.packageName,info);}

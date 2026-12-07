@@ -35,8 +35,8 @@ final class OfflinePhoneActions {
   private static final String OPEN="(?:(?:открой|покажи|запусти|открыть|показать) )";
   private static final String PANEL="(?:(?:открой|покажи|включи|выключи|включить|выключить|отключи|активируй|деактивируй) )?(?:настройки )?";
   private static final String TIMER_UNITS="(час(?:а|ов)?|минут(?:а|у|ы)?|секунд(?:а|у|ы)?)";
-  private static final Pattern TIMER=Pattern.compile("^(?:(?:поставь|установи|запусти|поставить|установить|запустить|включи) )?таймер (?:на )?(.+)$");
-  private static final Pattern UNIT=Pattern.compile("(?:([0-9]{1,5}|[а-я]+(?: [а-я]+){0,2})\\s*)?"+TIMER_UNITS+"(?=$|[ ,])");
+  private static final Pattern TIMER=Pattern.compile("^(?:(?:(?:поставь|установи|запусти|поставить|установить|запустить|включи) )?таймер (?:на )?|(?:засеки|засечь|отсчитай|отсчитать) (?:мне )?)(.+)$");
+  private static final Pattern UNIT=Pattern.compile("(?:([0-9]{1,5}|[а-я]+(?: [а-я]+){0,2}?)\\s*)?"+TIMER_UNITS+"(?=$|[ ,])");
   private static final Pattern SEP=Pattern.compile("(?: *, *(?:и )?| +(?:и +)?)");
   private static final Pattern SMS=Pattern.compile("^(?:(?:тень евы|ева|пожалуйста)[, :]+){0,3}(?:напиши|подготовь|открой|создай) (?:смс|sms|смс[- ]сообщение|сообщение смс)(?: (?:на номер|по номеру))? +([^:\\r\\n]{1,120})(?:: *(.*))?$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
   private static final Pattern SPOKEN_BODY=Pattern.compile("^(.+?) (?:с текстом|текст сообщения) (.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);

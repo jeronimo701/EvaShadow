@@ -30,6 +30,7 @@ final class OfflineVoice {
     private boolean closed;
     private int sequence;
     private String pending;
+    private Consumer<Boolean> completion;
     private final Runnable timeout = () -> {
         if (!closed && state == State.INITIALIZING) {
             shutdownEngine();
@@ -77,16 +78,16 @@ final class OfflineVoice {
                     .build());
             tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override public void onStart(String id) { }
-                @Override public void onDone(String id) { main.post(() -> finish(id, null)); }
+                @Override public void onDone(String id) { main.post(() -> finish(id, null, true)); }
                 @Override public void onStop(String id, boolean interrupted) {
-                    main.post(() -> finish(id, null));
+                    main.post(() -> finish(id, null, false));
                 }
                 @Override public void onError(String id) {
-                    main.post(() -> finish(id, State.FAILED));
+                    main.post(() -> finish(id, State.FAILED, false));
                 }
                 @Override public void onError(String id, int errorCode) {
                     main.post(() -> finish(id, errorCode == TextToSpeech.ERROR_NOT_INSTALLED_YET
-                            ? State.NO_OFFLINE_RUSSIAN : State.FAILED));
+                            ? State.NO_OFFLINE_RUSSIAN : State.FAILED, false));
                 }
             });
             update(State.READY);
@@ -134,7 +135,9 @@ final class OfflineVoice {
         return features != null && !features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED);
     }
 
-    boolean speak(String text, OfflineVoiceOptions options) {
+    boolean speak(String text, OfflineVoiceOptions options) {return speak(text,options,null);}
+
+    boolean speak(String text, OfflineVoiceOptions options,Consumer<Boolean> done) {
         if (closed || state != State.READY || tts == null || text == null
                 || text.isBlank() || text.length() > 200) return false;
         try {
@@ -152,29 +155,33 @@ final class OfflineVoice {
             Bundle params = new Bundle();
             params.putString(TextToSpeech.Engine.KEY_FEATURE_EMBEDDED_SYNTHESIS, "true");
             pending = "shadow-offline-" + (++sequence);
+            completion=done;
             if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, pending) == TextToSpeech.SUCCESS) return true;
-            pending = null;
+            pending = null;completion=null;
             update(State.FAILED);
             return false;
         } catch (RuntimeException e) {
-            pending = null;
+            pending = null;completion=null;
             shutdownEngine();
             update(State.FAILED);
             return false;
         }
     }
 
-    private void finish(String id, State error) {
+    private void finish(String id, State error, boolean completed) {
         if (closed || id == null || !id.equals(pending)) return;
         pending = null;
+        Consumer<Boolean> callback=completion;
+        completion=null;
         if (error != null) {
             shutdownEngine();
             update(error);
         }
+        if(callback!=null)callback.accept(completed&&error==null);
     }
 
     void stop() {
-        pending = null;
+        pending = null;completion=null;
         if (tts != null) try { tts.stop(); } catch (RuntimeException ignored) { }
     }
 
@@ -190,6 +197,7 @@ final class OfflineVoice {
         TextToSpeech engine = tts;
         tts = null;
         defaultName = null;
+        completion=null;
         pending = null;
         if (engine == null) return;
         try { engine.stop(); } catch (RuntimeException ignored) { }

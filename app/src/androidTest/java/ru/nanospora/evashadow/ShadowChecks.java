@@ -11,6 +11,11 @@ public final class ShadowChecks extends Instrumentation {
  @Override public void onStart(){
   Bundle out=new Bundle();
   try{
+   if("yes".equals(opts.getString("overlayLifecycleSetup"))){
+    getTargetContext().getSharedPreferences("shadow_dictation",android.content.Context.MODE_PRIVATE)
+        .edit().putBoolean("enabled",true).commit();
+    out.putString("result","OVERLAY_QA_SETUP_ONLY");finish(android.app.Activity.RESULT_OK,out);return;
+   }
    var easter=new ShadowAbout.EasterDeck();
    int prior=-1;
    for(int cycle=0;cycle<6;cycle++){
@@ -29,6 +34,10 @@ public final class ShadowChecks extends Instrumentation {
    MicLease.release(dictation);equal(MicLease.acquire(dictation),false);
    MicLease.release(assistant);equal(MicLease.acquire(dictation),true);MicLease.release(dictation);
    OfflinePhoneActionChecks.run();
+   OnlineSearchChecks.run();
+   if("yes".equals(opts.getString("onlineUi")))OnlineSearchUi.run(this);
+   if("yes".equals(opts.getString("onlineLive")))OnlineSearchUi.live(this);
+   if("yes".equals(opts.getString("googleGuestDiagnostic")))OnlineSearchUi.diagnoseGoogleGuest(this);
    WidgetPreferencesChecks.run(getTargetContext());
    WidgetLaunchChecks.run();
    final Throwable[] widgetFailure={null};
@@ -40,6 +49,10 @@ public final class ShadowChecks extends Instrumentation {
    if("yes".equals(opts.getString("dictationFeedback")))DictationFeedbackChecks.run(getTargetContext());
    if("yes".equals(opts.getString("lastDictation")))LastDictationChecks.run();
    ConversationalCommandChecks.parse();
+   OfflineCalculatorChecks.parse();
+   TimeCommandChecks.run();
+   ModelOnboardingChecks.run();
+   if(opts.getString("modelOnboardingUi")!=null)ModelOnboardingUiChecks.run(this,opts.getString("modelOnboardingUi"));
    LearnedCommandChecks.run(getTargetContext());
    if("yes".equals(opts.getString("learnedUi")))LearnedCommandUi.run(this);
    ShadowSmallTalkChecks.run();
@@ -186,7 +199,33 @@ public final class ShadowChecks extends Instrumentation {
    equal(Commands.parseSequence("привет, включи фонарик и сделай громкость на двадцать процентов для колонки, пожалуйста").isEmpty(),true);
    equal(Commands.parseSequence("приветливо включи фонарик, пожалуйста").isEmpty(),true);
 
-   if("yes".equals(opts.getString("keyboardBridge")))ShadowKeyboardIntegration.run(this);
+   if("yes".equals(opts.getString("keyboardBridge")))ShadowKeyboardIntegration.run(this,true);
+   if("delivery".equals(opts.getString("keyboardBridge")))ShadowKeyboardIntegration.runDeliveryOnly(this);
+   if("yes".equals(opts.getString("setup312")))quickSetup312();
+   var iconContext=getTargetContext();
+   var icon=iconContext.getDrawable(iconContext.getApplicationInfo().icon);
+   if(!(icon instanceof android.graphics.drawable.AdaptiveIconDrawable layers)
+      ||layers.getBackground()==null||layers.getForeground()==null)
+    throw new AssertionError("Launcher must use the full-bleed adaptive fairy icon");
+   if("yes".equals(opts.getString("prepBenchmark"))){
+    var model=LocalSpeech.Model.GIGA;
+    var clip=wav(new File(getTargetContext().getNoBackupFilesDir(),"fixture.wav"));
+    LocalSpeech first=new LocalSpeech(getTargetContext()),second=new LocalSpeech(getTargetContext());
+    try{
+     long start=android.os.SystemClock.elapsedRealtime();
+     String cold=first.decode(model,clip);
+     long coldMs=android.os.SystemClock.elapsedRealtime()-start;
+     first.close();
+     start=android.os.SystemClock.elapsedRealtime();
+     second.prepare(model);
+     long prepMs=android.os.SystemClock.elapsedRealtime()-start;
+     start=android.os.SystemClock.elapsedRealtime();
+     String warm=second.decode(model,clip);
+     long warmMs=android.os.SystemClock.elapsedRealtime()-start;
+     if(cold.isBlank()||!cold.equals(warm))throw new AssertionError("Warm preparation changed the recognizer result");
+     out.putString("prep_benchmark_ms","cold="+coldMs+" prepare="+prepMs+" warm="+warmMs);
+    }finally{first.close();second.close();}
+   }
    if(opts.getString("model")!=null){
     LocalSpeech asr=new LocalSpeech(getTargetContext());String text; var model=LocalSpeech.Model.valueOf(opts.getString("model"));
     try{
@@ -251,7 +290,77 @@ public final class ShadowChecks extends Instrumentation {
    b.position(start+n+(n&1));
   }throw new IOException("No PCM");
  }
-}
+ private void quickSetup312() throws Exception {
+  var activity=(MainActivity)startActivitySync(new android.content.Intent(getTargetContext(),MainActivity.class)
+   .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK|android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK));
+  var f=MainActivity.class.getDeclaredField("input");f.setAccessible(true);
+  var prefs=activity.getPreferences(android.content.Context.MODE_PRIVATE);
+  boolean had=prefs.contains("privateCommandKeyboard"),old=prefs.getBoolean("privateCommandKeyboard",false);
+  java.util.concurrent.atomic.AtomicReference<Throwable> failure=new java.util.concurrent.atomic.AtomicReference<>();
+  runOnMainSync(()->{try{
+   var input=(android.widget.EditText)f.get(activity);
+   var wizard=MainActivity.class.getDeclaredField("firstSetup");wizard.setAccessible(true);
+   var show=MainActivity.class.getDeclaredMethod("showFirstSetup");show.setAccessible(true);
+   if(wizard.get(activity)==null)show.invoke(activity);
+   var dialog=(android.app.Dialog)wizard.get(activity);
+   if(dialog==null||!dialog.isShowing())throw new AssertionError("Setup dialog did not open");
+   var root=dialog.getWindow().getDecorView();
+   for(String title:new String[]{"Быстрая настройка","Выбрать образ Феечки","Разрешения для команд","Готово"})
+    if(findSetupView(root,title)==null)throw new AssertionError("Missing setup control: "+title);
+   var checkbox=(android.widget.CheckBox)findSetupView(root,"Не обучать клавиатуру на командах");
+   int flag=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+   var voicePrefs=activity.getSharedPreferences(DictationAppearance.PREFS,android.content.Context.MODE_PRIVATE);
+   boolean hadStrict=voicePrefs.contains(DictationStopSettings.VERIFY_FIRST),origStrict=DictationStopSettings.verifyFirst(voicePrefs);
+   boolean hadBatch=voicePrefs.contains(DictationStopSettings.BATCH),origBatch=DictationStopSettings.loadBatch(voicePrefs);
+   try{
+    voicePrefs.edit().remove(DictationStopSettings.VERIFY_FIRST).remove(DictationStopSettings.BATCH).commit();
+    if(DictationStopSettings.verifyFirst(voicePrefs)||!DictationStopSettings.loadBatch(voicePrefs))
+     throw new AssertionError("Unsafe defaults for repeat dictation");
+    for(int flags=0;flags<8;flags++){
+     boolean strict=(flags&1)!=0,batch=(flags&2)!=0,privacy=(flags&4)!=0;
+     voicePrefs.edit().putBoolean(DictationStopSettings.VERIFY_FIRST,strict).putBoolean(DictationStopSettings.BATCH,batch).commit();
+     checkbox.setChecked(privacy);
+     if(DictationStopSettings.verifyFirst(voicePrefs)!=strict||DictationStopSettings.loadBatch(voicePrefs)!=batch
+         ||((input.getImeOptions()&flag)!=0)!=privacy)
+      throw new AssertionError("Checkbox isolation failed for mask "+flags);
+     var configured=DictationStopSettings.verifyFirst(voicePrefs);
+     // The ordinary tap path always batches when the safety check is deferred;
+     // the stored batch toggle takes effect only in the strict branch.
+     boolean buffered=!configured||DictationDelivery.buffered(true,DictationStopSettings.loadBatch(voicePrefs));
+     if(buffered!=(flags%4!=1))throw new AssertionError("Wrong effective delivery for mask "+flags);
+    }
+   }finally{
+    var e=voicePrefs.edit();
+    if(hadStrict)e.putBoolean(DictationStopSettings.VERIFY_FIRST,origStrict);else e.remove(DictationStopSettings.VERIFY_FIRST);
+    if(hadBatch)e.putBoolean(DictationStopSettings.BATCH,origBatch);else e.remove(DictationStopSettings.BATCH);
+    e.commit();
+   }
+   checkbox.setChecked(false);
+   if((input.getImeOptions()&flag)!=0)throw new AssertionError("Command input starts in private mode");
+   checkbox.setChecked(true);
+   var info=new android.view.inputmethod.EditorInfo();
+   input.onCreateInputConnection(info);
+   if((input.getImeOptions()&flag)==0||(info.imeOptions&flag)==0)throw new AssertionError("Privacy option not propagated");
+   checkbox.setChecked(false);
+   if((input.getImeOptions()&flag)!=0)throw new AssertionError("Privacy flag not removed");
+   findSetupView(root,"Готово").performClick();
+   if(dialog.isShowing())throw new AssertionError("Setup did not close");
+  }catch(Throwable e){failure.set(e);}
+  finally{
+   var edit=prefs.edit();
+   if(had)edit.putBoolean("privateCommandKeyboard",old);else edit.remove("privateCommandKeyboard");
+   edit.commit();activity.finish();
+  }});
+  if(failure.get()!=null)throw new AssertionError("Quick setup and keyboard privacy",failure.get());
+ }
+ private static android.view.View findSetupView(android.view.View view,String title){
+  if(view instanceof android.widget.TextView text&&title.contentEquals(text.getText()))return view;
+  if(view instanceof android.view.ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+   var child=findSetupView(group.getChildAt(i),title);
+   if(child!=null)return child;
+  }
+  return null;
+ }}
 
 
 

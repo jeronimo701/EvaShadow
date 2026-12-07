@@ -71,12 +71,15 @@ final class ShadowKeyboardBridge extends InputMethod {
          text.substring(0,a),text.substring(a,b),text.substring(b));
   }catch(RuntimeException refused){return null;}
  }
- boolean submit(Target target,String insert){
+ boolean submit(Target target,String insert){return submit(target,insert,false);}
+ boolean submit(Target target,String insert,boolean deferred){
+  // Android's AccessibilityInputConnection finishes the active IME composing span
+  // before committing; the stricter user-selected path can still wait for it.
   if(target==null||insert==null||insert.isEmpty()||insert.length()>MAX
-          ||!sameSession(target.host,target.epoch)||composing())return false;
+          ||!sameSession(target.host,target.epoch)||(!deferred&&composing()))return false;
   try{
    var connection=getCurrentInputConnection();
-   if(connection==null||!sameSession(target.host,target.epoch)||composing())return false;
+   if(connection==null||!sameSession(target.host,target.epoch)||(!deferred&&composing()))return false;
    connection.commitText(insert,1,null);
    return true; // Android's method is asynchronous; verification happens before processing another chunk.
   }catch(RuntimeException e){return false;}

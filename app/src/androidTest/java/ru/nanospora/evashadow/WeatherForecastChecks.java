@@ -25,6 +25,7 @@ final class WeatherForecastChecks {
 
     static void run()throws Exception{
         format();
+        periods();
         var parsed=WeatherData.parse(WeatherData.City.MOSCOW,"""
             {"current_units":{"wind_speed_10m":"m/s"},"current":{"temperature_2m":-4,"weather_code":0,
              "apparent_temperature":-9,"wind_speed_10m":4.6,"wind_direction_10m":315,"is_day":1},
@@ -39,11 +40,42 @@ final class WeatherForecastChecks {
         eq(unusual.apparent(),null);eq(unusual.windSpeed(),null);eq(unusual.daylight(),false);
     }
 
+    static void periods()throws Exception{
+        eq(WeatherPlaces.command("Погода на завтра.").period(),WeatherData.Period.TOMORROW);
+        eq(WeatherPlaces.command("Погода на неделю").city(),null);
+        eq(WeatherPlaces.command("Погода на неделю").period(),WeatherData.Period.WEEK);
+        eq(WeatherPlaces.command("Какая погода будет завтра во Владивостоке?").city(),"владивосток");
+        eq(WeatherPlaces.command("Погода на неделю в Екатеринбурге").city(),"екатеринбург");
+        eq(WeatherPlaces.command("Погода в Москве на завтра").period(),WeatherData.Period.TOMORROW);
+        eq(WeatherPlaces.command("Погода в Москве на неделю").city(),"москва");
+        eq(WeatherPlaces.command("Погода на завтра в Москве на неделю"),null);
+        eq(WeatherPlaces.command("Погода во Владивостоке сейчас").period(),WeatherData.Period.NOW);
+        has(WeatherData.query("55.7","37.6","auto",WeatherData.Period.TOMORROW),"forecast_days=2");
+        has(WeatherData.query("55.7","37.6","auto",WeatherData.Period.WEEK),"forecast_days=7");
+        String two="""
+            {"daily":{"time":["2026-12-07","2026-12-08"],
+             "temperature_2m_min":[-20,-7],"temperature_2m_max":[-15,-1],"weather_code":[3,71]}}
+            """;
+        eq(WeatherData.dailySummary(WeatherData.Period.TOMORROW,two),"Завтра, 8 декабря: −7° … −1°, снег.");
+        String seven="""
+            {"daily":{"time":["2026-12-07","2026-12-08","2026-12-09","2026-12-10","2026-12-11","2026-12-12","2026-12-13"],
+             "temperature_2m_min":[-1,-1,-1,-1,-1,-1,-1],"temperature_2m_max":[2,2,2,2,2,2,2],"weather_code":[0,1,2,3,45,61,71]}}
+            """;
+        String week=WeatherData.dailySummary(WeatherData.Period.WEEK,seven);
+        eq(week.split("\\n").length,7);
+        has(week,"Сегодня, 7 декабря");
+        has(week,"13 декабря: −1° … +2°, снег.");
+        try{
+            WeatherData.dailySummary(WeatherData.Period.TOMORROW,two.replace("2026-12-08","2026-12-09"));
+            throw new AssertionError("Skipped date accepted");
+        }catch(java.io.IOException expected){}
+    }
+
     static void ui(Instrumentation in)throws Exception{
         var intent=new Intent(in.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         var a=(MainActivity)in.startActivitySync(intent);
         var settings=MainActivity.class.getDeclaredMethod("showSettings",boolean.class);settings.setAccessible(true);
-        var forecast=MainActivity.class.getDeclaredMethod("weatherForecast",String.class,String.class,Callable.class);
+        var forecast=MainActivity.class.getDeclaredMethod("weatherForecast",String.class,String.class,WeatherData.Period.class,Callable.class);
         forecast.setAccessible(true);
         var status=MainActivity.class.getDeclaredField("status");status.setAccessible(true);
         var error=new Throwable[1];
@@ -57,7 +89,7 @@ final class WeatherForecastChecks {
                     if(weather==null||!weather.performClick())throw new AssertionError("Weather settings entry missing");
                     if(find(a.getWindow().getDecorView(),"Название города",true)==null)
                         throw new AssertionError("No inline city field inside Activity decor");
-                    forecast.invoke(a,"Тестовый город",null,(Callable<WeatherData>)WeatherForecastChecks::fixture);
+                    forecast.invoke(a,"Тестовый город",null,WeatherData.Period.NOW,(Callable<String>)()->fixture().summary());
                 }catch(Throwable failure){error[0]=failure;}
             });
             if(error[0]!=null)throw new AssertionError(error[0]);

@@ -16,7 +16,7 @@ final class WeatherPlaceChecks {
         equal(WeatherPlaces.command("Погода в Томске").city(),"томск");
         equal(WeatherPlaces.command("Погода в Сочи").city(),"сочи");
         equal(WeatherPlaces.command("Погода в Екатеринбурге и потом открой настройки"),null);
-        equal(WeatherPlaces.command("Погода в Екатеринбурге завтра"),null);
+        equal(WeatherPlaces.command("Погода в Екатеринбурге завтра").period(),WeatherData.Period.TOMORROW);
         equal(WeatherPlaces.parse("{}").size(),0);
         String payload = """
           {"results":[

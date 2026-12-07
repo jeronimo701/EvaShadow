@@ -8,9 +8,10 @@
 - [Sber / ai-sage GigaAM-v4](https://huggingface.co/ai-sage/GigaAM-v4) (MIT);
   [Altushkins](https://huggingface.co/Altushkins/GigaAM-v4-onnx) supplied the
   ONNX export, and [AndyShaman / BYDMate](https://github.com/AndyShaman/BYDMate/releases/tag/asr-gigaam-v4)
-  packages that export. Speech weights are not bundled in the APK. See MODELS.md
+  packages that export. Speech weights are not bundled in the standard APK; the GigaAM-v4 APK includes the model under its MIT license (GigaAM-v4-LICENSE.txt). See MODELS.md
   and the original model notices for downloads via sherpa-onnx.
 - Dependencies, pinned versions and hashes: see BUILD-RELEASE.md, when present,
   and app/build.gradle. Dependency licenses apply to their own code and binaries.
 
 These credits do not imply affiliation with or endorsement by any upstream author.
+

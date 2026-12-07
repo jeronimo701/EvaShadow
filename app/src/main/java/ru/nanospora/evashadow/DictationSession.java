@@ -35,12 +35,15 @@ final class DictationSession implements AutoCloseable {
  private final Context app;
  private final LocalSpeech speech;
  private final Listener listener;
+ private static final long MODEL_IDLE_MS=120_000L;
  private final Handler main=new Handler(Looper.getMainLooper());
+ private final Runnable unloadIdleModel=()->RECOGNITION.execute(this::unloadIfIdle);
  private final ExecutorService recorder=Executors.newSingleThreadExecutor(job->new Thread(job,"EvaDictation-Mic"));
  private final Object lock=new Object();
  private volatile Run current;
  private volatile boolean closed;
  private long generation;
+ private volatile long modelIdleDeadline;
 
  DictationSession(Context context,Listener listener){
   this.app=context.getApplicationContext();
@@ -63,9 +66,11 @@ final class DictationSession implements AutoCloseable {
    if(!MicLease.acquire(run))return reject("Микрофон уже занят диктовкой.");
    generation++;
    current=run;
+   main.removeCallbacks(unloadIdleModel);
    try { recorder.execute(()->record(run)); }
    catch(RejectedExecutionException failed){
     current=null;
+    scheduleIdleModelRelease();
     MicLease.release(run);
     return reject("Не удалось начать запись.");
    }
@@ -99,6 +104,9 @@ final class DictationSession implements AutoCloseable {
    run.cancelled=true;
    run.stop=true;
    run.queued.forEach(Chunk::wipe);
+   if(!closed){
+    scheduleIdleModelRelease();
+   }
    if(notify&&!closed)main.post(()->{if(isIdle(stamp))listener.onState(State.IDLE);});
   }
  }
@@ -107,10 +115,21 @@ final class DictationSession implements AutoCloseable {
   synchronized(lock){
    if(closed)return;
    closed=true;
+   main.removeCallbacks(unloadIdleModel);
    cancel(false);
    recorder.shutdown();
    RECOGNITION.execute(speech::close);
   }
+ }
+
+ // Native work is serialized with recognition and never runs on the capture thread.
+ private void scheduleIdleModelRelease(){
+  modelIdleDeadline=SystemClock.uptimeMillis()+MODEL_IDLE_MS;
+  main.removeCallbacks(unloadIdleModel);
+  main.postAtTime(unloadIdleModel,modelIdleDeadline);
+ }
+ private void unloadIfIdle(){
+  if(!closed&&current==null&&SystemClock.uptimeMillis()>=modelIdleDeadline)speech.close();
  }
 
  private boolean active(Run run){return !closed&&!run.cancelled&&current==run;}
@@ -140,6 +159,15 @@ final class DictationSession implements AutoCloseable {
    if(run.stop||!active(run))return;
    mic.startRecording();
    if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Запись не запустилась.");
+   // Start only once Android has opened the mic for a real user gesture.
+   // First decode follows this on the same worker; capture never waits for it.
+   RECOGNITION.execute(()->{
+    if(!active(run)||run.stop)return;
+    try{speech.prepare(run.model);}
+    catch(RuntimeException|LinkageError unavailable){
+     // Preparation is speculative. Normal decode still owns retry/error handling.
+    }
+   });
    state(run,State.RECORDING);
    long limit=run.policy.limitMs(run.streaming);
    long end=SystemClock.elapsedRealtime()+limit;
@@ -226,6 +254,7 @@ final class DictationSession implements AutoCloseable {
     if(!active(run))return;
     current=null;
     stamp=generation;
+    scheduleIdleModelRelease();
    }
    try{
     if(recover)listener.onDraft(result,error!=null?error:"Запись остановлена без вставки. Текст можно открыть в «Невставленный текст».");

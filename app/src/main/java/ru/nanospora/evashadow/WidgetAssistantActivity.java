@@ -9,6 +9,7 @@ import android.view.WindowInsets;
 
 /** A normal, foreground floating Activity, not a system overlay or persistent mic service. */
 public final class WidgetAssistantActivity extends MainActivity {
+ private boolean showOnline;
  static final String MAIN_PREFS="MainActivity";
  @Override public SharedPreferences getPreferences(int mode){return getSharedPreferences(MAIN_PREFS,mode);}
  @Override public void onCreate(Bundle saved){
@@ -24,6 +25,7 @@ public final class WidgetAssistantActivity extends MainActivity {
   super.onConfigurationChanged(cfg);position();
  }
  private int px(int dp){return Math.round(getResources().getDisplayMetrics().density*dp);}
+ void onlineSize(boolean open){showOnline=open;position();}
  private void position(){
   var metrics=getWindowManager().getMaximumWindowMetrics();
   Rect area=new Rect(metrics.getBounds());
@@ -31,7 +33,8 @@ public final class WidgetAssistantActivity extends MainActivity {
   area.set(area.left+insets.left,area.top+insets.top,area.right-insets.right,area.bottom-insets.bottom);
   int margin=px(12);
   int w=Math.max(1,Math.min(px(388),area.width()-2*margin));
-  int h=Math.max(1,Math.min(px(330),area.height()-2*margin));
+  int preferred=showOnline?Math.min(px(730),Math.max(px(480),Math.round(area.height()*.88f))):px(330);
+  int h=Math.max(1,Math.min(preferred,area.height()-2*margin));
   var attrs=getWindow().getAttributes();
   attrs.width=w;attrs.height=h;
   Rect source=getIntent()==null?null:getIntent().getSourceBounds();

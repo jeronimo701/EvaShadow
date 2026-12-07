@@ -4,7 +4,7 @@ import java.util.regex.Pattern;
 
 /** Deterministic formatting of recognized dictation, never of microphone input or commands. */
 record DictationExpertRules(boolean smartSpacing,boolean finalPeriod) {
- static DictationExpertRules defaults(){return new DictationExpertRules(true,false);}
+ static DictationExpertRules defaults(){return new DictationExpertRules(true,true);}
  private static final Pattern COMPACT=Pattern.compile(
      "[\\p{L}\\p{N}][.,:][\\p{L}\\p{N}]");
  private static final Pattern CLOCK=Pattern.compile("(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?");

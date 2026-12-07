@@ -11,6 +11,9 @@ import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.DateTimeException;
 import javax.net.ssl.HttpsURLConnection;
 
 /** Forecast request; Open-Meteo receives coordinates and a time-zone mode, not device location. */
@@ -21,6 +24,21 @@ public record WeatherData(City city, double temperature, int code, double min, d
     private static final String ENDPOINT = "https://api.open-meteo.com/v1/forecast";
     private static final int RESPONSE_LIMIT = 16384;
     private static final int TIMEOUT_MS = 4500;
+
+    enum Period {
+        NOW(1,"Погода"), TOMORROW(2,"Погода на завтра"), WEEK(7,"Погода на неделю");
+        final int days;
+        final String label;
+        Period(int days,String label){this.days=days;this.label=label;}
+        static Period from(String phrase){
+            if(phrase==null)return NOW;
+            return switch(phrase){
+                case "завтра","на завтра" -> TOMORROW;
+                case "на неделю","на семь дней","на 7 дней" -> WEEK;
+                default -> NOW;
+            };
+        }
+    }
 
     public enum City {
         MOSCOW("Москва", "55.7558", "37.6176"),
@@ -43,10 +61,29 @@ public record WeatherData(City city, double temperature, int code, double min, d
     }
 
     private static WeatherData fetch(City city,String latitude,String longitude,String zone) throws IOException {
-        String query="?latitude="+latitude+"&longitude="+longitude
-                +"&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,is_day"
-                +"&daily=temperature_2m_min,temperature_2m_max"
-                +"&temperature_unit=celsius&wind_speed_unit=ms&timezone="+zone+"&forecast_days=1";
+        return parse(city,request(latitude,longitude,zone,Period.NOW));
+    }
+
+    static String summary(City city,Period period) throws IOException {
+        if(city==null)throw new IOException("No forecast city");
+        return period==Period.NOW?fetch(city).summary():
+            dailySummary(period,request(city.latitude,city.longitude,"Europe%2FMoscow",period));
+    }
+
+    static String summary(WeatherPlaces.Place city,Period period) throws IOException {
+        return period==Period.NOW?fetch(city).summary():
+            dailySummary(period,request(Double.toString(city.latitude()),Double.toString(city.longitude()),"auto",period));
+    }
+
+    static String query(String latitude,String longitude,String zone,Period period){
+        return "?latitude="+latitude+"&longitude="+longitude
+                +(period==Period.NOW?"&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,is_day":"")
+                +"&daily=temperature_2m_min,temperature_2m_max"+(period==Period.NOW?"":",weather_code")
+                +"&temperature_unit=celsius&wind_speed_unit=ms&timezone="+zone+"&forecast_days="+period.days;
+    }
+
+    private static String request(String latitude,String longitude,String zone,Period period) throws IOException {
+        String query=query(latitude,longitude,zone,period);
         HttpsURLConnection connection=(HttpsURLConnection)new URL(ENDPOINT+query).openConnection();
         connection.setRequestMethod("GET");
         connection.setConnectTimeout(TIMEOUT_MS);
@@ -67,7 +104,7 @@ public record WeatherData(City city, double temperature, int code, double min, d
                     if(System.nanoTime()-started>10_000_000_000L)throw new IOException("Weather response took too long");
                     out.write(buffer,0,n);
                 }
-                return parse(city,new String(out.toByteArray(),StandardCharsets.UTF_8));
+                return new String(out.toByteArray(),StandardCharsets.UTF_8);
             }
         } catch(SecurityException e) {
             throw new IOException("Weather network access unavailable",e);
@@ -97,6 +134,39 @@ public record WeatherData(City city, double temperature, int code, double min, d
             return new WeatherData(city,now,weather,min,max,apparent,wind,direction,current.optInt("is_day",0)==1);
         } catch(JSONException e) {
             throw new IOException("Invalid weather data",e);
+        }
+    }
+
+    static String dailySummary(Period period,String payload) throws IOException {
+        if(period==Period.NOW)throw new IOException("Expected a daily forecast period");
+        try{
+            JSONTokener tokener=new JSONTokener(payload);
+            if(!(tokener.nextValue() instanceof JSONObject root)||tokener.nextClean()!=0||root.optBoolean("error"))
+                throw new JSONException("Invalid daily forecast");
+            JSONObject daily=root.getJSONObject("daily");
+            JSONArray dates=daily.getJSONArray("time"),minima=daily.getJSONArray("temperature_2m_min"),
+                maxima=daily.getJSONArray("temperature_2m_max"),codes=daily.getJSONArray("weather_code");
+            if(dates.length()!=period.days||minima.length()!=period.days||maxima.length()!=period.days||codes.length()!=period.days)
+                throw new JSONException("Unexpected daily forecast length");
+            DateTimeFormatter format=DateTimeFormatter.ofPattern("d MMMM",Locale.forLanguageTag("ru-RU"));
+            StringBuilder out=new StringBuilder();
+            LocalDate previous=null;
+            for(int i=0;i<period.days;i++){
+                LocalDate date=LocalDate.parse(dates.getString(i));
+                if(previous!=null&&!date.equals(previous.plusDays(1)))throw new JSONException("Non-consecutive forecast days");
+                previous=date;
+                if(period==Period.TOMORROW&&i==0)continue;
+                double min=temperature(minima.get(i)),max=temperature(maxima.get(i));
+                if(min>max)throw new JSONException("Invalid daily range");
+                if(out.length()>0)out.append('\n');
+                if(period==Period.TOMORROW)out.append("Завтра, ");
+                else if(i==0)out.append("Сегодня, ");
+                out.append(format.format(date)).append(": ").append(degrees(min)).append(" … ").append(degrees(max))
+                    .append(", ").append(condition(weatherCode(codes.get(i)))).append('.');
+            }
+            return out.toString();
+        }catch(JSONException|DateTimeException bad){
+            throw new IOException("Invalid daily weather data",bad);
         }
     }
 

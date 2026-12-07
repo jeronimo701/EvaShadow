@@ -10,7 +10,9 @@ final class DictationExpertRulesChecks {
   eq("Встреча в 9:45?",ending.finish("Встреча в 9:45?",true));
   eq("Сейчас 23:59:58.",ending.finish("Сейчас 23:59:58",true));
   eq("4:17",ending.finish("4:17",true));
-  eq("Окна ввода",defaults.finish("Окна ввода",true));
+  yes(defaults.finalPeriod());
+  eq("Готово.",defaults.finish("Готово",true));
+  eq("Окна ввода",new DictationExpertRules(true,false).finish("Окна ввода",true));
   eq("Окна ввода",ending.finish("Окна ввода",false));
   eq("Окна ввода.",ending.finish("Окна ввода",true));
   eq("Бл#дь.",ending.finish("Бл#дь",true));

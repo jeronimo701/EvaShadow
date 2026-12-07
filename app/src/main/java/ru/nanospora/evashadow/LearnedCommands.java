@@ -79,7 +79,7 @@ final class LearnedCommands {
     static boolean builtIn(String value){
         if(training(value)!=null||PhoneSwitches.parse(value)!=null||PhoneSwitches.containsSwitchChain(value)
                 ||OfflinePhoneActions.parse(value)!=null||AppAliases.parse(value)!=null
-                ||WeatherPlaces.command(value)!=null||ShadowSmallTalk.parse(value)!=null)return true;
+                ||OnlineSearchRoute.parse(value)!=null||OnlineSearchRoute.reader(value)||WeatherPlaces.command(value)!=null||ShadowSmallTalk.parse(value)!=null)return true;
         return Commands.parseSequence(value).stream().anyMatch(command->command.kind()!=Commands.Kind.APP);
     }
 
