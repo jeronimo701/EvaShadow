@@ -22,9 +22,10 @@ final class DictationStopSettings {
     }
 
     static final String BATCH="dictationBatchAfterStop";
+    static final boolean DEFAULT_BATCH=true;
     static boolean loadBatch(SharedPreferences prefs){
-        if(prefs==null)return false;
-        try{return prefs.getBoolean(BATCH,false);}catch(ClassCastException bad){return false;}
+        if(prefs==null)return DEFAULT_BATCH;
+        try{return prefs.getBoolean(BATCH,DEFAULT_BATCH);}catch(ClassCastException bad){return DEFAULT_BATCH;}
     }
 
     static DictationStopPolicy load(SharedPreferences prefs){
@@ -84,7 +85,13 @@ final class DictationStopSettings {
             "Выключено: вставляет распознанное частями. Включено: вставляет весь текст после остановки в любом режиме.",14,0xffc8b8d8));
         var batchHint=(android.widget.TextView)panel.getChildAt(panel.getChildCount()-1);
         String originalBatchHint=batchHint.getText().toString();
+        boolean[] strictBatch={loadBatch(prefs)};
+        batch.setOnCheckedChangeListener((button,checked)->{
+            if(batch.isEnabled())strictBatch[0]=checked;
+        });
         Runnable paintDelivery=()->{
+            batch.setEnabled(false);
+            batch.setChecked(!strict.isChecked()||strictBatch[0]);
             batch.setEnabled(strict.isChecked());
             batchHint.setText(strict.isChecked()?originalBatchHint:"\u0412 \u0440\u0435\u0436\u0438\u043c\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438 \u043f\u043e\u0441\u043b\u0435 \u0437\u0430\u043f\u0438\u0441\u0438 \u0432\u0435\u0441\u044c \u0442\u0435\u043a\u0441\u0442 \u0432\u0441\u0442\u0430\u0432\u043b\u044f\u0435\u0442\u0441\u044f \u0437\u0430 \u043e\u0434\u0438\u043d \u0440\u0430\u0437.");
         };
@@ -128,7 +135,7 @@ final class DictationStopSettings {
                 new CommandAppDialog.Action("Сохранить",true,()->{
                     var chosen=new DictationStopPolicy(active[0],values[0],values[1]);
                     prefs.edit().putString(MODE,chosen.mode().name()).putInt(PAUSE,chosen.pauseSeconds())
-                            .putInt(TIMER,chosen.timerSeconds()).putBoolean(BATCH,batch.isChecked()).putBoolean(VERIFY_FIRST,strict.isChecked()).apply();
+                            .putInt(TIMER,chosen.timerSeconds()).putBoolean(BATCH,strictBatch[0]).putBoolean(VERIFY_FIRST,strict.isChecked()).apply();
                 }),
                 new CommandAppDialog.Action("Отмена",false,null));
     }

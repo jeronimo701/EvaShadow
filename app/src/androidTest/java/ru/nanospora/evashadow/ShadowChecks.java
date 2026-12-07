@@ -309,6 +309,32 @@ public final class ShadowChecks extends Instrumentation {
     if(findSetupView(root,title)==null)throw new AssertionError("Missing setup control: "+title);
    var checkbox=(android.widget.CheckBox)findSetupView(root,"Не обучать клавиатуру на командах");
    int flag=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+   var voicePrefs=activity.getSharedPreferences(DictationAppearance.PREFS,android.content.Context.MODE_PRIVATE);
+   boolean hadStrict=voicePrefs.contains(DictationStopSettings.VERIFY_FIRST),origStrict=DictationStopSettings.verifyFirst(voicePrefs);
+   boolean hadBatch=voicePrefs.contains(DictationStopSettings.BATCH),origBatch=DictationStopSettings.loadBatch(voicePrefs);
+   try{
+    voicePrefs.edit().remove(DictationStopSettings.VERIFY_FIRST).remove(DictationStopSettings.BATCH).commit();
+    if(DictationStopSettings.verifyFirst(voicePrefs)||!DictationStopSettings.loadBatch(voicePrefs))
+     throw new AssertionError("Unsafe defaults for repeat dictation");
+    for(int flags=0;flags<8;flags++){
+     boolean strict=(flags&1)!=0,batch=(flags&2)!=0,privacy=(flags&4)!=0;
+     voicePrefs.edit().putBoolean(DictationStopSettings.VERIFY_FIRST,strict).putBoolean(DictationStopSettings.BATCH,batch).commit();
+     checkbox.setChecked(privacy);
+     if(DictationStopSettings.verifyFirst(voicePrefs)!=strict||DictationStopSettings.loadBatch(voicePrefs)!=batch
+         ||((input.getImeOptions()&flag)!=0)!=privacy)
+      throw new AssertionError("Checkbox isolation failed for mask "+flags);
+     var configured=DictationStopSettings.verifyFirst(voicePrefs);
+     // The ordinary tap path always batches when the safety check is deferred;
+     // the stored batch toggle takes effect only in the strict branch.
+     boolean buffered=!configured||DictationDelivery.buffered(true,DictationStopSettings.loadBatch(voicePrefs));
+     if(buffered!=(flags%4!=1))throw new AssertionError("Wrong effective delivery for mask "+flags);
+    }
+   }finally{
+    var e=voicePrefs.edit();
+    if(hadStrict)e.putBoolean(DictationStopSettings.VERIFY_FIRST,origStrict);else e.remove(DictationStopSettings.VERIFY_FIRST);
+    if(hadBatch)e.putBoolean(DictationStopSettings.BATCH,origBatch);else e.remove(DictationStopSettings.BATCH);
+    e.commit();
+   }
    checkbox.setChecked(false);
    if((input.getImeOptions()&flag)!=0)throw new AssertionError("Command input starts in private mode");
    checkbox.setChecked(true);
