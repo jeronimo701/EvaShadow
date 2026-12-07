@@ -199,7 +199,9 @@ public final class ShadowChecks extends Instrumentation {
    equal(Commands.parseSequence("привет, включи фонарик и сделай громкость на двадцать процентов для колонки, пожалуйста").isEmpty(),true);
    equal(Commands.parseSequence("приветливо включи фонарик, пожалуйста").isEmpty(),true);
 
-   if("yes".equals(opts.getString("keyboardBridge")))ShadowKeyboardIntegration.run(this);
+   if("yes".equals(opts.getString("keyboardBridge")))ShadowKeyboardIntegration.run(this,true);
+   if("delivery".equals(opts.getString("keyboardBridge")))ShadowKeyboardIntegration.runDeliveryOnly(this);
+   if("yes".equals(opts.getString("setup312")))quickSetup312();
    var iconContext=getTargetContext();
    var icon=iconContext.getDrawable(iconContext.getApplicationInfo().icon);
    if(!(icon instanceof android.graphics.drawable.AdaptiveIconDrawable layers)
@@ -288,7 +290,51 @@ public final class ShadowChecks extends Instrumentation {
    b.position(start+n+(n&1));
   }throw new IOException("No PCM");
  }
-}
+ private void quickSetup312() throws Exception {
+  var activity=(MainActivity)startActivitySync(new android.content.Intent(getTargetContext(),MainActivity.class)
+   .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK|android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK));
+  var f=MainActivity.class.getDeclaredField("input");f.setAccessible(true);
+  var prefs=activity.getPreferences(android.content.Context.MODE_PRIVATE);
+  boolean had=prefs.contains("privateCommandKeyboard"),old=prefs.getBoolean("privateCommandKeyboard",false);
+  java.util.concurrent.atomic.AtomicReference<Throwable> failure=new java.util.concurrent.atomic.AtomicReference<>();
+  runOnMainSync(()->{try{
+   var input=(android.widget.EditText)f.get(activity);
+   var wizard=MainActivity.class.getDeclaredField("firstSetup");wizard.setAccessible(true);
+   var show=MainActivity.class.getDeclaredMethod("showFirstSetup");show.setAccessible(true);
+   if(wizard.get(activity)==null)show.invoke(activity);
+   var dialog=(android.app.Dialog)wizard.get(activity);
+   if(dialog==null||!dialog.isShowing())throw new AssertionError("Setup dialog did not open");
+   var root=dialog.getWindow().getDecorView();
+   for(String title:new String[]{"Быстрая настройка","Выбрать образ Феечки","Разрешения для команд","Готово"})
+    if(findSetupView(root,title)==null)throw new AssertionError("Missing setup control: "+title);
+   var checkbox=(android.widget.CheckBox)findSetupView(root,"Не обучать клавиатуру на командах");
+   int flag=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+   checkbox.setChecked(false);
+   if((input.getImeOptions()&flag)!=0)throw new AssertionError("Command input starts in private mode");
+   checkbox.setChecked(true);
+   var info=new android.view.inputmethod.EditorInfo();
+   input.onCreateInputConnection(info);
+   if((input.getImeOptions()&flag)==0||(info.imeOptions&flag)==0)throw new AssertionError("Privacy option not propagated");
+   checkbox.setChecked(false);
+   if((input.getImeOptions()&flag)!=0)throw new AssertionError("Privacy flag not removed");
+   findSetupView(root,"Готово").performClick();
+   if(dialog.isShowing())throw new AssertionError("Setup did not close");
+  }catch(Throwable e){failure.set(e);}
+  finally{
+   var edit=prefs.edit();
+   if(had)edit.putBoolean("privateCommandKeyboard",old);else edit.remove("privateCommandKeyboard");
+   edit.commit();activity.finish();
+  }});
+  if(failure.get()!=null)throw new AssertionError("Quick setup and keyboard privacy",failure.get());
+ }
+ private static android.view.View findSetupView(android.view.View view,String title){
+  if(view instanceof android.widget.TextView text&&title.contentEquals(text.getText()))return view;
+  if(view instanceof android.view.ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+   var child=findSetupView(group.getChildAt(i),title);
+   if(child!=null)return child;
+  }
+  return null;
+ }}
 
 
 

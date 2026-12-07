@@ -87,6 +87,7 @@ public class MainActivity extends Activity {
  private WidgetLaunchGate.Action widgetAction;
  private TextView widgetDictationHint;
  private Dialog firstSetup;
+ private CheckBox commandPrivacySetting;
  private TextView setupModelDetail,setupKeyboardState;
  private Button setupModelChoice,setupModelAction,setupMic,setupKeyboard,setupRole;
  private WidgetDictationDraft widgetDraft;
@@ -208,6 +209,7 @@ public class MainActivity extends Activity {
    setting("Словарь диктовки",()->DictationDictionaryUi.show(this)));
   settingsRow(dictation,DictationFeedback.checkbox(this));
   settingsRow(dictation,DictationFeedback.keepCheckbox(this));
+   commandPrivacySetting=commandKeyboardPrivacyCheckbox();settingsRow(dictation,commandPrivacySetting);
   LinearLayout commands=detail(SettingsSection.COMMANDS,"Выбери приложения, добавь свои фразы или посмотри, что понимает Тень.");
   settingsRow(commands,setting("Мои команды",()->learned().show()),setting("Команды ассистента",()->OfflinePhoneActions.showHelp(this)));
   settingsRow(commands,setting("Приложения для команд",this::aliasSettings),setting("Проверить погоду",()->weather(null)));
@@ -492,7 +494,7 @@ public class MainActivity extends Activity {
   draft.setBackground(bubble(PANEL,20));composerRow.addView(draft,new LinearLayout.LayoutParams(0,dp(54),1));
   input=new EditText(this);input.setSingleLine(true);input.setHint("Напиши команду");input.setTextColor(FG);input.setHintTextColor(MUTED);
   input.setContentDescription("Команда помощнику");
-  input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND|android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+  applyCommandKeyboardPrivacy();
   input.setPadding(dp(12),0,dp(6),0);input.setBackgroundColor(android.graphics.Color.TRANSPARENT);
   input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(180)});
   draft.addView(input,new LinearLayout.LayoutParams(0,-1,1));
@@ -668,6 +670,37 @@ public class MainActivity extends Activity {
  }
 
 
+ private static final String PRIVATE_COMMAND_KEYBOARD="privateCommandKeyboard";
+ private boolean privateCommandKeyboard(){
+  return getPreferences(MODE_PRIVATE).getBoolean(PRIVATE_COMMAND_KEYBOARD,false);
+ }
+ private void applyCommandKeyboardPrivacy(){
+  if(input==null)return;
+  int options=android.view.inputmethod.EditorInfo.IME_ACTION_SEND;
+  if(privateCommandKeyboard())options|=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+  input.setImeOptions(options);
+  if(input.hasFocus()){
+   var ime=getSystemService(android.view.inputmethod.InputMethodManager.class);
+   if(ime!=null)ime.restartInput(input);
+  }
+ }
+ private CheckBox commandKeyboardPrivacyCheckbox(){
+  CheckBox row=new CheckBox(this);
+  row.setText("Не обучать клавиатуру на командах");
+  row.setTextColor(FG);row.setTextSize(15);
+  row.setButtonTintList(ColorStateList.valueOf(ACCENT));row.setMinHeight(dp(46));
+  row.setChecked(privateCommandKeyboard());
+  row.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+   public void onViewAttachedToWindow(View v){row.setChecked(privateCommandKeyboard());}
+   public void onViewDetachedFromWindow(View v){}
+  });
+  row.setOnCheckedChangeListener((view,enabled)->{
+   getPreferences(MODE_PRIVATE).edit().putBoolean(PRIVATE_COMMAND_KEYBOARD,enabled).apply();
+   applyCommandKeyboardPrivacy();
+  });
+  return row;
+ }
+
  private boolean shouldOfferFirstSetup(){
   if(getPreferences(MODE_PRIVATE).getBoolean("firstSetupSeen",false))return false;
   try{
@@ -701,6 +734,7 @@ public class MainActivity extends Activity {
   button(panel,"Выбрать образ Феечки",()->DictationAppearance.show(this));
   panel.addView(DictationFeedback.checkbox(this));
   panel.addView(DictationFeedback.keepCheckbox(this));
+  panel.addView(commandKeyboardPrivacyCheckbox());
   button(panel,"Остановка диктовки",()->DictationStopSettings.show(this));
   section(panel,"Разрешения","Контакты, звонки и SMS нужны только для соответствующих команд.");
   setupMic=button(panel,"",()->requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},ACCESS_MIC));
@@ -714,6 +748,7 @@ public class MainActivity extends Activity {
    firstSetup=null;
    setupModelChoice=setupModelAction=setupMic=setupKeyboard=setupRole=null;
    setupModelDetail=setupKeyboardState=null;
+   if(commandPrivacySetting!=null)commandPrivacySetting.setChecked(privateCommandKeyboard());
    refreshDictationToggle();
   });
   d.show();

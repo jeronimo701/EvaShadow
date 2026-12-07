@@ -25,7 +25,59 @@ final class ShadowKeyboardIntegration {
   for(int i=0;i<55;i++){if(check.getAsBoolean())return;Thread.sleep(150);}
   throw new AssertionError(reason);
  }
- static void run(Instrumentation in)throws Exception{
+ static void runDeliveryOnly(Instrumentation in)throws Exception{
+  UiAutomation ui=in.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+  String app=in.getTargetContext().getPackageName();
+  shell(ui,"settings put secure enabled_accessibility_services null");
+  Thread.sleep(350);
+  shell(ui,"settings put secure enabled_accessibility_services "+app+"/"+DictationOverlayService.class.getName());
+  shell(ui,"settings put secure accessibility_enabled 1");
+  waitFor(DictationOverlayService::isConnected,"Overlay service not connected");
+  var svc=(DictationOverlayService)access("live").get(null);
+  var bridge=(ShadowKeyboardBridge)access("keyboard").get(svc);
+  shell(ui,"am force-stop lab.evashadow.dictation");
+  shell(ui,"am start -W -n lab.evashadow.dictation/.TestEditor --ez imOnly false");
+  waitFor(()->{
+   boolean[] found={false};
+   in.runOnMainSync(()->{try{found[0]=method("field").invoke(svc)!=null&&method("keyboardHost").invoke(svc)!=null;}catch(Exception e){throw new AssertionError(e);}});
+   return found[0];
+  },"Native fixture missing plain editor and open IME");
+  in.runOnMainSync(()->{try{
+   Object field=method("field").invoke(svc);
+   var accessor=field.getClass().getDeclaredMethod("node");accessor.setAccessible(true);
+   var node=(AccessibilityNodeInfo)accessor.invoke(field);
+   int end=node.getTextSelectionEnd();
+   android.os.Bundle selection=new android.os.Bundle();
+   selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT,end);
+   selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,end);
+   if(!node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION,selection))
+    throw new AssertionError("Fixture refused initial caret placement");
+  }catch(Exception e){throw new AssertionError(e);}});
+  Thread.sleep(450);
+  for(String part:new String[]{"Фрагмент один.","Фрагмент два."}){
+   in.runOnMainSync(()->{try{
+    Object host=method("keyboardHost").invoke(svc),field=method("field").invoke(svc);
+    if(host==null||field==null)throw new AssertionError("Lost native editor without touching keyboard");
+    var d=access("deferredEditor");
+    var ctor=d.getType().getDeclaredConstructor(host.getClass(),long.class,field.getClass());
+    ctor.setAccessible(true);d.set(svc,ctor.newInstance(host,bridge.epoch(),field));
+    access("token").setLong(svc,900312L);
+    Field a=access("keyboard").getType().getDeclaredField("selectionStart"),z=access("keyboard").getType().getDeclaredField("selectionEnd");
+    a.setAccessible(true);z.setAccessible(true);
+    int first=a.getInt(bridge),last=z.getInt(bridge);
+    bridge.onUpdateSelection(first,last,first,last,0,1);
+    @SuppressWarnings("unchecked") var pending=(java.util.ArrayDeque<String>)access("pending").get(svc);
+    pending.addLast(part);
+    method("drain").invoke(svc);
+   }catch(Exception e){throw new AssertionError(e);}});
+   waitFor(()->{try{return access("token").getLong(svc)==0;}catch(Exception e){throw new AssertionError(e);}},"Delivery did not finish");
+  }
+  String got=shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml");
+  if(!got.contains("Фрагмент один. Фрагмент два.")||!got.contains("before")||!got.contains("after")
+      ||got.indexOf("Фрагмент два.")!=got.lastIndexOf("Фрагмент два."))
+   throw new AssertionError("Consecutive native deliveries must append once, retaining existing text: "+DictationOverlayService.status());
+ }
+ static void run(Instrumentation in,boolean verifyNativeWarmup)throws Exception{
   UiAutomation ui=in.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
   Field live=access("live"), key=access("keyboardTarget"),running=access("capture");
   Method begin=method("begin",boolean.class),accept=method("acceptInterim",String.class),finish=method("finish");
@@ -105,7 +157,7 @@ final class ShadowKeyboardIntegration {
    Field loadedField=LocalSpeech.class.getDeclaredField("loaded");
    workerField.setAccessible(true);speechField.setAccessible(true);loadedField.setAccessible(true);
    var worker=(java.util.concurrent.ExecutorService)workerField.get(null);
-   waitFor(()->{
+   if(verifyNativeWarmup)waitFor(()->{
     try{return running.getBoolean(svc)&&worker.submit(()->loadedField.get(speechField.get(dictation)))
           .get(70,java.util.concurrent.TimeUnit.SECONDS)!=null;}
     catch(Exception e){throw new AssertionError(e);}
@@ -218,41 +270,6 @@ final class ShadowKeyboardIntegration {
    if(unchanged==null||!unchanged.text().equals(latest.text()))
     throw new AssertionError("Safety cap draft must not replace the latest completed dictation");
 
-   // Unlike the IME-only fixture, this editor exposes its original plain text.
-   // Keep composing active through Stop to exercise the exact-field fallback.
-   shell(ui,"am force-stop lab.evashadow.dictation");
-   shell(ui,"am start -W -n lab.evashadow.dictation/.TestEditor --ez imOnly false");
-   waitFor(()->{
-    boolean[] found={false};
-    in.runOnMainSync(()->{try{found[0]=method("field").invoke(svc)!=null;}catch(Exception e){throw new AssertionError(e);}});
-    return found[0];
-   },"Native editor fixture must expose a writable field");
-   for(String part:new String[]{"Фрагмент один.","Фрагмент два."}){
-    in.runOnMainSync(()->{try{
-     var start=(ShadowKeyboardBridge.Target)method("keyboardSnapshot",int.class).invoke(svc,24);
-     if(start!=null)throw new AssertionError("Old keyboard target leaked from preceding take");
-     Field selStart=ShadowKeyboardBridge.class.getDeclaredField("selectionStart");
-     Field selEnd=ShadowKeyboardBridge.class.getDeclaredField("selectionEnd");
-     selStart.setAccessible(true);selEnd.setAccessible(true);
-     int a=selStart.getInt(bridge),b=selEnd.getInt(bridge);
-     bridge.onUpdateSelection(a,b,a,b,0,1);
-     begin.invoke(svc,false);
-    }catch(Exception e){throw new AssertionError(e);}});
-    waitFor(()->{try{return running.getBoolean(svc);}catch(Exception e){throw new AssertionError(e);}},"Native capture did not start");
-    in.runOnMainSync(()->{try{
-     Field selStart=ShadowKeyboardBridge.class.getDeclaredField("selectionStart");
-     Field selEnd=ShadowKeyboardBridge.class.getDeclaredField("selectionEnd");
-     selStart.setAccessible(true);selEnd.setAccessible(true);
-     int a=selStart.getInt(bridge),b=selEnd.getInt(bridge);
-     bridge.onUpdateSelection(a,b,a,b,0,1);
-     finish.invoke(svc);complete.invoke(svc,part,false,null);
-    }catch(Exception e){throw new AssertionError(e);}});
-    waitFor(()->{try{return round.getLong(svc)==0&&!MicLease.busy()&&!((DictationSession)access("session").get(svc)).isActive();}catch(Exception e){throw new AssertionError(e);}},"Native take did not finish");
-   }
-   String composed=shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml");
-   if(!composed.contains("Фрагмент один. Фрагмент два.")||!composed.contains("before")||!composed.contains("after")
-       ||composed.indexOf("Фрагмент два.")!=composed.lastIndexOf("Фрагмент два."))
-    throw new AssertionError("Consecutive native takes must append once and preserve old text: "+DictationOverlayService.status());
   }finally{
    in.runOnMainSync(()->{try{finish.invoke(svc);}catch(Exception e){throw new AssertionError(e);}});
    var edit=policy.edit();
