@@ -181,9 +181,6 @@ public class MainActivity extends Activity {
   homeControls=new LinearLayout(this);homeControls.setOrientation(LinearLayout.VERTICAL);
   home.addView(homeControls,new LinearLayout.LayoutParams(-1,-2));
   LinearLayout controls=homeControls;
-  if(!compactWidget()){
-   button(controls,"Личная база",()->safeStart(PersonalLibraryActivity.open(this,"")));
-  }
   model=label("",15,MUTED);model.setGravity(Gravity.CENTER);model.setPadding(dp(8),dp(4),dp(8),dp(7));controls.addView(model);
   firstModelPicker=button(controls,"Выбрать офлайн-модель ▾",this::pickFirstModel);
   download=button(controls,"Скачать модель",this::confirmDownload);primary(download,74);
@@ -228,9 +225,7 @@ public class MainActivity extends Activity {
    category(SettingsSection.COMMANDS,"Фразы, поиск и озвучка",SettingsCards.Icon.COMMAND));
   settingsRow(settingsHub,category(SettingsSection.MODELS,"Распознавание и офлайн-чат",SettingsCards.Icon.MODEL),
    category(SettingsSection.LOOK,"Значок, персонажи и запуск",SettingsCards.Icon.FAIRY));
-  settingsRow(settingsHub,SettingsCards.card(this,"Личная база","Документы, медиа и Вики",SettingsCards.Icon.BOOK,
-    ()->safeStart(PersonalLibraryActivity.open(this,""))),
-   category(SettingsSection.SYSTEM,"Разрешения и помощь",SettingsCards.Icon.DEVICE));
+  settingsRow(settingsHub,category(SettingsSection.SYSTEM,"Разрешения и помощь",SettingsCards.Icon.DEVICE));
   settingsHint(settingsHub,"Микрофон включается только по нажатию.");
   LinearLayout dictation=detail(SettingsSection.DICTATION,"Диктовка печатает в выбранном поле, не выполняя команды телефона.");
   widgetDictationHint=label("",14,ACCENT);widgetDictationHint.setPadding(dp(2),dp(3),dp(2),dp(5));
@@ -271,8 +266,8 @@ public class MainActivity extends Activity {
    setting("Феечка у клавиатуры",()->DictationAppearance.show(this)));
   settingsRow(looks,setting("Персонаж · Феечка",()->ShadowIdentity.showAvatar(this,ShadowIdentity.Surface.FAIRY,this::refreshIdentity)),
    setting("Аватар · Чат",()->ShadowIdentity.showAvatar(this,ShadowIdentity.Surface.OFFLINE_CHAT,this::refreshIdentity)));
-  sectionLabel(looks,"Имена и ярлык");
-  settingsRow(looks,setting("Имя помощницы и ярлык",()->ShadowBranding.show(this,this::refreshIdentity)),
+  sectionLabel(looks,"Рабочий стол и подпись в чате");
+  settingsRow(looks,setting("Ярлык на рабочем столе",()->ShadowBranding.showShortcut(this)),
    setting("Мой ник",()->ShadowIdentity.showNickname(this,this::refreshIdentity)));
   sectionLabel(looks,"Экран и виджеты");
   flexButton=setting("",this::chooseFlex);

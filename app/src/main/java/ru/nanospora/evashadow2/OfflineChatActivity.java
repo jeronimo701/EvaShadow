@@ -135,6 +135,9 @@ public final class OfflineChatActivity extends Activity {
         modelTiles(install,delete,importModel);
         if(!modelOnly)modelTiles(button("Что я помню",()->{setMenuOpen(false);ChatMemoryUi.show(this,chatMemory);}),
                 button("Характер",()->{setMenuOpen(false);OfflinePersona.show(this,()->{});}),reset);
+        if(!modelOnly)modelTiles(button("Личная база",()->{
+            setMenuOpen(false);startActivity(PersonalLibraryActivity.open(this,""));
+        }));
         status=label("",14,HINT);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(dp(4),dp(5),dp(4),dp(5));
         modelPanel.setVisibility(View.GONE);

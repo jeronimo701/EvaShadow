@@ -8,3 +8,9 @@ local.properties
 artifacts/
 
 app/libs/*.jar
+
+# Local JVM diagnostics are not source files
+*.hprof
+*.jfr
+*.dmp
+hs_err_pid*.log

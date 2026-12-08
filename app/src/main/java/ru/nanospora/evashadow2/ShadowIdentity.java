@@ -168,6 +168,33 @@ final class ShadowIdentity {
 
     static void showAvatar(Activity activity,Surface surface,Runnable refresh){
         var body=new LinearLayout(activity);body.setOrientation(LinearLayout.VERTICAL);
+        EditText assistantName=surface==Surface.FAIRY ? new EditText(activity) : null;
+        if(assistantName!=null){
+            var nameLabel=CommandAppDialog.text(activity,"Имя помощницы",15,0xffdec5ff);
+            body.addView(nameLabel);
+            assistantName.setSingleLine(true);
+            assistantName.setHint("Тень Евы");
+            assistantName.setContentDescription("Имя помощницы");
+            assistantName.setTextColor(0xfff7f0ff);
+            assistantName.setHintTextColor(0xffc8b8d8);
+            assistantName.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            assistantName.setFilters(new InputFilter[]{new InputFilter.LengthFilter(60)});
+            assistantName.setText(ShadowBranding.name(activity));
+            body.addView(assistantName);
+            var presets=new android.widget.Button(activity);
+            presets.setAllCaps(false);presets.setText("Выбрать готовое имя");
+            presets.setTextColor(0xfff7f0ff);
+            presets.setBackground(CommandAppDialog.shape(activity,0xff38294b,13,0xff59426c));
+            var presetSlot=new LinearLayout.LayoutParams(-1,dp(activity,44));
+            presetSlot.topMargin=dp(activity,6);body.addView(presets,presetSlot);
+            presets.setOnClickListener(v->{
+                String[] names=ShadowBranding.suggestedNames();
+                FairyMenus.alert(activity).setTitle("Готовые имена")
+                        .setItems(names,(d,i)->{assistantName.setText(names[i]);assistantName.setSelection(assistantName.length());})
+                        .setNegativeButton("Отмена",null).show();
+            });
+            body.setFocusableInTouchMode(true);body.requestFocus();
+        }
         Choice[] staged={avatar(activity,surface)};
         var characters=new ArrayList<Choice>();
         var portraits=new ArrayList<Choice>();
@@ -191,15 +218,18 @@ final class ShadowIdentity {
         addChoices(activity,body,surface,"Портреты и значки",portraits,staged,cells,repaint);
         repaint.run();
         String title=surface==Surface.FAIRY?"Персонаж «Феечки»":"Аватар «Чата»";
-        CommandAppDialog.showContent(activity,title,
+        var dialog=CommandAppDialog.showContent(activity,title,
                 surface==Surface.FAIRY?"Облик на вкладке «Феечка» и у её ответов. Другие экраны не изменятся."
                         :"Облик в локальном чате и у его ответов. Другие экраны не изменятся.",
                 List.of(),body,true,
                 new CommandAppDialog.Action("Сохранить",true,()->{
                     prefs(activity).edit().putString(surface.key,staged[0].name()).apply();
+                    if(assistantName!=null)ShadowBranding.saveName(activity,assistantName.getText().toString());
                     if(refresh!=null)refresh.run();
                 }),
                 new CommandAppDialog.Action("Отмена",false,null));
+        if(assistantName!=null&&dialog!=null&&dialog.getWindow()!=null)
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
 
     private static void addChoices(Activity a,LinearLayout body,Surface surface,String title,List<Choice> options,

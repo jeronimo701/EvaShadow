@@ -1,20 +1,13 @@
 package ru.nanospora.evashadow2;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.graphics.drawable.Icon;
-import android.text.InputFilter;
-import android.text.InputType;
-import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.List;
@@ -23,7 +16,7 @@ final class ShadowBranding {
     private static final String PREFS="shadow_brand", NAME="name", ICON="icon";
     private static final String PIN_ID="shadow-personal-home";
     private static final String DEFAULT_NAME="Тень Евы";
-    private static final String[] NAMES={DEFAULT_NAME,"Искра","Эхо","Шёпот","Люм","Нимб","Сумрак","Чернила","Фантом","Иней","Мерцание"};
+    static String[] suggestedNames(){return new String[]{DEFAULT_NAME,"Ева","ТДС","Эхо","Луч","Шёпот","Сумрак","Чернила","Фантом","Иней","Мерцание"};}
     private static final int[] ICONS={R.drawable.shadow_icon,R.drawable.shadow_shortcut_spark,R.drawable.shadow_shortcut_echo,R.drawable.shadow_shortcut_whisper,R.drawable.shadow_shortcut_lum,R.drawable.shadow_shortcut_halo,R.drawable.shadow_shortcut_dusk,R.drawable.shadow_shortcut_ink,R.drawable.shadow_shortcut_phantom,R.drawable.shadow_shortcut_frost,R.drawable.shadow_shortcut_glimmer};
     private static final String[] ICON_LABELS={"Оригинальная","Искра","Волна","Речь","Кристалл","Нимб","Луна","Капля","Призрак","Снежинка","Мерцание"};
 
@@ -72,28 +65,22 @@ final class ShadowBranding {
         notice(c,"Этот лаунчер не добавляет ярлыки из приложения.");
     }
 
-    static void show(MainActivity activity,Runnable refresh){
-        ScrollView scroll=new ScrollView(activity);
+    static void saveName(Context c,String raw){
+        String value=clean(raw);
+        if(value.equals(name(c)))return;
+        prefs(c).edit().putString(NAME,value).apply();
+        updatePinned(c,value,icon(c));
+    }
+
+    static void showShortcut(MainActivity activity){
         LinearLayout body=new LinearLayout(activity);body.setOrientation(LinearLayout.VERTICAL);
-        int pad=dp(activity,18);body.setPadding(pad,dp(activity,10),pad,pad);
-        scroll.addView(body);
-        TextView how=new TextView(activity);
-        how.setText("Имя внутри приложения и значок ярлыка можно выбрать независимо. На рабочем столе они появятся у нового ярлыка; системная иконка и название в списке приложений останутся прежними.");
-        body.addView(how);
-        EditText field=new EditText(activity);
-        field.setHint("Имя приложения");field.setContentDescription("Имя приложения");
-        field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(30)});
-        field.setText(name(activity));field.setSingleLine(true);body.addView(field);
-        Button names=new Button(activity);
-        names.setText("Выбрать готовое имя");names.setAllCaps(false);body.addView(names);
-        names.setOnClickListener(v->FairyMenus.alert(activity).setTitle("Готовые имена")
-            .setItems(NAMES,(d,i)->{field.setText(NAMES[i]);field.setSelection(field.length());})
-            .setNegativeButton("Отмена",null).show());
-        TextView iconLabel=new TextView(activity);iconLabel.setText("Иконка ярлыка");body.addView(iconLabel);
+        TextView chosen=CommandAppDialog.text(activity,"",14,0xffdec5ff);
+        body.addView(chosen);
         int[] selected={icon(activity)};
         ImageButton[] swatches=new ImageButton[ICONS.length];
-        Runnable repaint=()->{for(int i=0;i<swatches.length;i++){
+        Runnable repaint=()->{
+            chosen.setText("Выбран значок: "+ICON_LABELS[selected[0]]);
+            for(int i=0;i<swatches.length;i++){
             ImageButton b=swatches[i];if(b==null)continue;
             b.setSelected(i==selected[0]);
             b.setStateDescription(i==selected[0]?"Выбрана":null);
@@ -115,14 +102,14 @@ final class ShadowBranding {
         }
         repaint.run();
         Runnable save=()->{
-            String title=clean(field.getText().toString());
-            prefs(activity).edit().putString(NAME,title).putInt(ICON,selected[0]).apply();
-            refresh.run();updatePinned(activity,title,selected[0]);
+            prefs(activity).edit().putInt(ICON,selected[0]).apply();
+            updatePinned(activity,name(activity),selected[0]);
         };
-        AlertDialog menu=FairyMenus.alert(activity).setTitle("Имя и иконка").setView(scroll)
-            .setNegativeButton("Отмена",null).setPositiveButton("Сохранить",(d,w)->save.run())
-            .setNeutralButton("Сохранить и добавить ярлык",(d,w)->{save.run();pin(activity,name(activity),selected[0]);}).create();
-        menu.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        body.setFocusableInTouchMode(true);body.requestFocus();menu.show();
+        CommandAppDialog.showContent(activity,"Ярлык на рабочем столе",
+                "Это дополнительный значок для запуска приложения с рабочего стола. Он не меняет значок в списке приложений и не меняет персонажа.",
+                List.of(),body,true,
+                new CommandAppDialog.Action("Сохранить",true,save),
+                new CommandAppDialog.Action("Добавить ярлык",false,()->{save.run();pin(activity,name(activity),selected[0]);}),
+                new CommandAppDialog.Action("Отмена",false,null));
     }
 }
