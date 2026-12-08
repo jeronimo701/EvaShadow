@@ -23,7 +23,7 @@
     <path android:fillColor="#FFFFFF" android:pathData="M36.4,49 A1,1 0,1 0,38.4 49 A1,1 0,1 0,36.4 49 Z M57.4,49 A1,1 0,1 0,59.4 49 A1,1 0,1 0,57.4 49 Z" />
     <path android:fillColor="#B997F8" android:pathData="M31,59 Q32,58 34,59 Q35,61 32,62 Q29,62 31,59 Z M62,59 Q64,58 66,59 Q68,61 65,62 Q62,62 62,59 Z" />
     <path android:fillColor="#D6B0FF" android:pathData="M44,57 Q48,63 52,57 L51,56 Q48,60 45,56 Z" />
-    <path android:fillColor="#D9B3FF" android:pathData="M79,35 Q80,40 85,41 Q80,42 79,47 Q78,42 74,41 Q78,40 79,35 Z" />
-    <path android:fillColor="#A77EE9" android:pathData="M18,27 Q19,31 22,32 Q19,33 18,37 Q17,33 14,32 Q17,31 18,27 Z" />
+    <path android:fillColor="#92F2EB" android:pathData="M79,35 Q80,40 85,41 Q80,42 79,47 Q78,42 74,41 Q78,40 79,35 Z" />
+    <path android:fillColor="#59CCDA" android:pathData="M18,27 Q19,31 22,32 Q19,33 18,37 Q17,33 14,32 Q17,31 18,27 Z" />
     </group>
 </vector>

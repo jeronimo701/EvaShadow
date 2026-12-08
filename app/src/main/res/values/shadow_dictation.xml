@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="shadow_dictation_name">Тень Евы: диктовка</string>
+  <string name="shadow_dictation_name">Тень Евы 2.0 · диктовка</string>
   <string name="shadow_dictation_description">Показывает фею только у доступного текстового поля. После явного нажатия слушает голос и вставляет только распознанный текст в то же поле. Не нажимает «Отправить» и не копирует текст в буфер автоматически.</string>
   <style name="ShadowDictationBridge" parent="@android:style/Theme.Material.NoActionBar">
     <item name="android:windowIsTranslucent">true</item>

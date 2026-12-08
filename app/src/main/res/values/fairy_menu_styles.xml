@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="FairyGlassAlert" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/fairy_glass_menu</item>
+        <item name="android:backgroundDimAmount">0.58</item>
+        <item name="android:colorAccent">#E6CEFF</item>
+        <item name="android:textColorPrimary">#F6EDFF</item>
+        <item name="android:textColorSecondary">#D8C8E6</item>
+        <item name="android:colorControlHighlight">#40DAADF9</item>
+    </style>
+    <style name="FairyGlassPopup" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:popupMenuStyle">@style/FairyGlassPopupWidget</item>
+        <item name="android:colorAccent">#E6CEFF</item>
+        <item name="android:textColorPrimary">#F6EDFF</item>
+        <item name="android:textColorSecondary">#D8C8E6</item>
+        <item name="android:colorControlHighlight">#40DAADF9</item>
+    </style>
+    <style name="FairyGlassPopupWidget" parent="@android:style/Widget.Material.PopupMenu">
+        <item name="android:popupBackground">@drawable/fairy_glass_menu</item>
+    </style>
+</resources>

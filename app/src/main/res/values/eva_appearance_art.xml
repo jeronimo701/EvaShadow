@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="drawable" name="eva_appearance_whisper">@drawable/eva_appearance_whisper_art</item>
+    <item type="drawable" name="eva_appearance_ink">@drawable/eva_appearance_ink_art</item>
+    <item type="drawable" name="eva_appearance_dusk">@drawable/eva_appearance_dusk_art</item>
+    <item type="drawable" name="eva_appearance_lum">@drawable/eva_appearance_lum_art</item>
+    <item type="drawable" name="eva_appearance_mushroom">@drawable/eva_appearance_mushroom_art</item>
+    <item type="drawable" name="eva_appearance_duck_monowheel">@drawable/eva_appearance_duck_monowheel_art</item>
+    <color name="eva_appearance_bg_whisper">#291b43</color>
+    <color name="eva_appearance_bg_ink">#122f42</color>
+    <color name="eva_appearance_bg_dusk">#48273c</color>
+    <color name="eva_appearance_bg_lum">#28383f</color>
+    <color name="eva_appearance_bg_mushroom">#172a54</color>
+    <color name="eva_appearance_bg_duck_monowheel">#143535</color>
+</resources>

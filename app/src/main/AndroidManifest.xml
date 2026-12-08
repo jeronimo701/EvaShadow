@@ -4,19 +4,24 @@
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.NFC"/>
  <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
- <permission android:name="ru.nanospora.evashadow.permission.NOTE_RECOGNITION" android:protectionLevel="signature"/>
  <uses-feature android:name="android.hardware.nfc" android:required="false"/>
  <uses-permission android:name="android.permission.READ_CONTACTS"/>
  <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+ <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+ <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+ <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
+ <permission android:name="ru.nanospora.evashadow2.permission.NOTE_RECOGNITION" android:protectionLevel="signature"/>
  <queries>
+  <package android:name="ru.nanospora.evashadow.notebook"/>
   <intent><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https"/></intent>
   <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
   <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
  </queries>
- <application android:label="Тень Евы" android:icon="@mipmap/shadow_launcher" android:roundIcon="@mipmap/shadow_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar">
+ <application android:label="Тень Евы 2.0" android:icon="@mipmap/shadow_launcher" android:roundIcon="@mipmap/shadow_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar">
   <activity android:name=".OnlineAnswerReaderActivity" android:label="Читать в Тени" android:exported="true"
       android:excludeFromRecents="true" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize">
    <intent-filter>
@@ -31,25 +36,65 @@
    </intent-filter>
   </activity>
   <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" android:exported="true">
-   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
    <intent-filter><action android:name="android.intent.action.ASSIST"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
   </activity>
+  <activity-alias android:name=".LauncherOriginal" android:targetActivity=".MainActivity" android:exported="true" android:enabled="true" android:icon="@mipmap/shadow_launcher">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherSpark" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@drawable/shadow_shortcut_spark">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherEcho" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@drawable/shadow_shortcut_echo">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherWhisper" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/eva_appearance_launcher_whisper">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherLum" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/eva_appearance_launcher_lum">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherHalo" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@drawable/shadow_shortcut_halo">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherDusk" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/eva_appearance_launcher_dusk">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherInk" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/eva_appearance_launcher_ink">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherPhantom" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@drawable/shadow_shortcut_phantom">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherFrost" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@drawable/shadow_shortcut_frost">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherGlimmer" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@drawable/shadow_shortcut_glimmer">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherMushroom" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/eva_appearance_launcher_mushroom">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+  <activity-alias android:name=".LauncherDuckMonowheel" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/eva_appearance_launcher_duck_monowheel">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
   <service android:name=".DictationOverlayService" android:label="@string/shadow_dictation_name"
       android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
    <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
    <meta-data android:name="android.accessibilityservice" android:resource="@xml/shadow_dictation_accessibility"/>
   </service>
-  <service android:name=".NoteRecognitionService" android:permission="ru.nanospora.evashadow.permission.NOTE_RECOGNITION"
-      android:exported="true"/>
+
+  <service android:name=".NoteRecognitionService" android:exported="true" android:permission="ru.nanospora.evashadow2.permission.NOTE_RECOGNITION" />
   <service android:name=".DictationMicService" android:foregroundServiceType="microphone" android:exported="false"/>
+  <service android:name=".PersonalIndexService" android:foregroundServiceType="dataSync" android:exported="false"/>
   <activity android:name=".DictationMicActivity" android:theme="@style/ShadowDictationBridge"
       android:excludeFromRecents="true" android:noHistory="true" android:exported="false"/>
   <activity android:name=".DictationRecoveryActivity" android:exported="false"/>
+  <activity android:name=".DictationStylePreviewActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" android:windowSoftInputMode="adjustResize"/>
   <activity android:name=".ShadowWidgetEntryActivity" android:exported="false" android:noHistory="true" android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay"/>
   <activity android:name=".ShadowQuickWidgetEntryActivity" android:exported="false" android:noHistory="true" android:excludeFromRecents="true"
-      android:taskAffinity="ru.nanospora.evashadow.quick_widget" android:theme="@android:style/Theme.NoDisplay"/>
+      android:taskAffinity="ru.nanospora.evashadow2.quick_widget" android:theme="@android:style/Theme.NoDisplay"/>
   <activity android:name=".WidgetAssistantActivity" android:exported="false" android:excludeFromRecents="true"
-      android:taskAffinity="ru.nanospora.evashadow.quick_widget" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+      android:taskAffinity="ru.nanospora.evashadow2.quick_widget" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
       android:theme="@style/ShadowWidgetQuickWindow"/>
   <activity android:name=".WidgetConfigureActivity" android:exported="true" android:excludeFromRecents="true">
    <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/></intent-filter>
@@ -66,6 +111,11 @@
    <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
    <meta-data android:name="android.appwidget.provider" android:resource="@xml/shadow_widget_info"/>
   </receiver>
+   <activity android:name=".PersonalLibraryActivity" android:exported="false"/>
+  <activity android:name=".OfflineChatActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+  <activity android:name=".MediaSourceActivity" android:exported="false"/>
+  <service android:name=".MediaCatalogService" android:exported="false" android:foregroundServiceType="dataSync"/>
+  <activity android:name=".WikiLibraryActivity" android:exported="false"/>
  </application>
 </manifest>
 

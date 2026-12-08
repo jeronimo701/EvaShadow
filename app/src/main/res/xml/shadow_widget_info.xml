@@ -3,6 +3,6 @@
  android:minWidth="54dp" android:minHeight="54dp" android:minResizeWidth="48dp" android:minResizeHeight="48dp"
  android:targetCellWidth="1" android:targetCellHeight="1"
  android:initialLayout="@layout/shadow_widget" android:previewImage="@drawable/shadow_face"
- android:previewLayout="@layout/shadow_widget" android:configure="ru.nanospora.evashadow.WidgetConfigureActivity"
+ android:previewLayout="@layout/shadow_widget" android:configure="ru.nanospora.evashadow2.WidgetConfigureActivity"
  android:widgetFeatures="reconfigurable|configuration_optional" android:updatePeriodMillis="0"
  android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"/>

@@ -1,0 +1,1 @@
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:interpolator="@android:anim/decelerate_interpolator"><translate android:fromXDelta="0%" android:toXDelta="-9%" android:duration="205"/><alpha android:fromAlpha="1" android:toAlpha="0.65" android:duration="205"/></set>

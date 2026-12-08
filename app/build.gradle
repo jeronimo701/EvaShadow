@@ -54,17 +54,17 @@ android {
 
  }
  if (providers.gradleProperty('evaIsolatedQa').isPresent()) { buildTypes.debug.applicationIdSuffix = '.qa' }
- namespace 'ru.nanospora.evashadow'
+ namespace 'ru.nanospora.evashadow2'
  compileSdk 35
  buildFeatures { aidl true; buildConfig true }
  defaultConfig {
-  applicationId 'ru.nanospora.evashadow'
+  applicationId 'ru.nanospora.evashadow2'
   minSdk 33
   targetSdk 34
-  versionCode 37
+  versionCode 23
   buildConfigField 'boolean', 'BUNDLED_GIGA4', includeGiga4.toString()
-  testInstrumentationRunner 'ru.nanospora.evashadow.ShadowChecks'
-  versionName '0.3.15'
+  testInstrumentationRunner 'ru.nanospora.evashadow2.ShadowChecks'
+  versionName '2.0.0-beta.23'
   ndk { abiFilters 'arm64-v8a', 'x86_64' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -95,3 +95,4 @@ dependencies {
 
 
 
+dependencies { implementation files('libs/zstd-jni-1.5.7-12.aar', 'libs/xz-1.10.jar') }
