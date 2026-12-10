@@ -10,6 +10,11 @@ public final class ShadowChecks extends Instrumentation {
  private static void equal(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
  @Override public void onStart(){
   Bundle out=new Bundle();
+  if("dotsBalance".equals(opts.getString("keyboardBridge"))){
+   try{OneShotStylesUiChecks.recordingDotsBalance(this,opts);out.putString("result","PASS actual Fairy recording and cancel; balanced dots on light/dark, left/right");finish(-1,out);}
+   catch(Throwable e){out.putString("result","FAIL: "+e);out.putString("trace",android.util.Log.getStackTraceString(e));finish(0,out);}return;
+  }
+
   if("factoryAppearanceAndSpacing".equals(opts.getString("keyboardBridge"))){
    try{
     var c=getTargetContext();

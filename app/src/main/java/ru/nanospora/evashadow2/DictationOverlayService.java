@@ -412,14 +412,13 @@ public final class DictationOverlayService extends AccessibilityService {
                 WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
         int minX=screen.left+bars.left+dp(4),maxX=screen.right-bars.right-dp(4),width=w*n;
         if(n==0||width>maxX-minX){categoriesExpanded=false;removeInlineTools();return;}
-        int x=anchor.x-width-dp(4),y=anchor.y;
-        boolean left=x>=minX;
-        if(!left){
-            x=anchor.x+anchor.width+dp(4);
-            if(x+width>maxX){
-                x=Math.max(minX,Math.min(maxX-width,anchor.x+anchor.width-width));
-                y=Math.max(screen.top+bars.top,anchor.y-h-dp(4));left=true;
-            }
+        // Open away from the status pill: leftwards for a right-hand Fairy,
+        // rightwards for a left-hand Fairy. Never put a short row over cancel.
+        boolean left=side>0;
+        int x=left?anchor.x-width-dp(4):anchor.x+anchor.width+dp(4),y=anchor.y;
+        if(x<minX||x+width>maxX){
+            x=Math.max(minX,Math.min(maxX-width,left?anchor.x+anchor.width-width:anchor.x));
+            y=Math.max(screen.top+bars.top,anchor.y-h-dp(4));
         }
         if(add){
             inlineTools=new LinearLayout(this);
@@ -450,6 +449,11 @@ public final class DictationOverlayService extends AccessibilityService {
                 inlineTools.addView(inlineStyle,new LinearLayout.LayoutParams(w,h));
             }
         }
+        // Keep the pencil nearest to the arrow on either side; retain the same
+        // controls, listeners and outward animation with a mirrored visual order.
+        for(View v:left?new View[]{inlineRemember,inlineTranslation,inlineStyle}
+                :new View[]{inlineStyle,inlineTranslation,inlineRemember})
+            if(v!=null)inlineTools.bringChildToFront(v);
         if(inlineStyle!=null){
             inlineStyle.setText(takeStyleSelected==null?"✎":"✎✓");
             inlineStyle.setContentDescription(takeStyleSelected==null?"Стили этой диктовки":
@@ -536,15 +540,17 @@ public final class DictationOverlayService extends AccessibilityService {
                 WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
         int minX=screen.left+bars.left+dp(4),maxX=screen.right-bars.right-w-dp(4);
         if(maxX<minX){dismissTakeRememberChip();return;}
-        int left=pencilLeft-w-gap;
+        // Keep the bookmark beyond the pencil, away from the live status/cancel row.
+        boolean pencilOnRight=pencilLeft>=layout.x+layout.width;
+        int left=pencilOnRight?pencilLeft+pencilWidth+gap:pencilLeft-w-gap;
         int top=pencilTop+(pencilHeight-h)/2;
         if(hold){
             left=Math.max(minX,Math.min(maxX,pencilLeft+(pencilWidth-w)/2));
             top=pencilTop+pencilHeight+gap;
             if(top+h>screen.bottom-bars.bottom)top=pencilTop-h-gap;
-        }else if(left<minX){
+        }else if(left<minX||left>maxX){
             int right=layout.x+layout.width+dp(8);
-            if(right+w<=screen.right-bars.right-dp(4)&&pencilLeft<layout.x)left=right;
+            if(left<minX&&right+w<=screen.right-bars.right-dp(4)&&pencilLeft<layout.x)left=right;
             else{left=Math.max(minX,Math.min(maxX,pencilLeft));top=pencilTop-h-gap;}
         }
         placeTakeRememberChip(left,top,flags,screen);
@@ -1639,6 +1645,9 @@ public final class DictationOverlayService extends AccessibilityService {
                 "Диктовка текста: коснись или удерживай");
         fairyHit.setAlpha(style.alpha());fairy.style(style,DictationAppearance.skin(this));
         hint.buttonStyle(buttons.scale(),controls||takeStyleRunning?lightButtonInk():nightGlass());
+        // Balance the visible dots between the glass edge and the cancel glyph.
+        // Translation leaves the 48 dp cancel hit area and pill/arrow geometry intact.
+        hint.setTranslationX((side>0?-1:1)*dp(buttons.scaled(12)));
         actionInk(x);actionInk(takeStyleBusyLabel);
         x.setTextSize(23*buttons.scale());takeStyleBusyLabel.setTextSize(13*buttons.scale());
         for(View v:new View[]{hint,x,takeStyleBusyLabel,revisionButton,revisionGrammar,revisionBusiness,revisionRemember,revisionUndo})

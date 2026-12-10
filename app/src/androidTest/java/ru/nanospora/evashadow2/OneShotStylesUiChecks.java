@@ -31,7 +31,9 @@ final class OneShotStylesUiChecks {
  }
  private interface Step{void run()throws Exception;}
  private static void main(Instrumentation in,Step step){
-  in.runOnMainSync(()->{try{step.run();}catch(Throwable e){throw new AssertionError(e);}});
+  var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+  in.runOnMainSync(()->{try{step.run();}catch(Throwable e){failure.set(e);}});
+  if(failure.get()!=null)throw new AssertionError(failure.get());
  }
  private static Object get(Object svc,String name)throws Exception{return field(name).get(svc);}
  private static void set(Object svc,String name,Object value)throws Exception{field(name).set(svc,value);}
@@ -48,6 +50,10 @@ final class OneShotStylesUiChecks {
    e.recycle();
   }
   SystemClock.sleep(330);
+ }
+ private static void tapWithShell(Instrumentation in,UiAutomation ui,View v)throws Exception{
+  int[] pos=new int[2];main(in,()->{v.getLocationOnScreen(pos);pos[0]+=v.getWidth()/2;pos[1]+=v.getHeight()/2;});
+  shell(ui,"input tap "+pos[0]+" "+pos[1]);SystemClock.sleep(500);
  }
  private static View row(View v,String name){
   if(v instanceof TextView text&&(name.contentEquals(text.getText())||name.equals(text.getContentDescription())))return text;
@@ -480,6 +486,100 @@ final class OneShotStylesUiChecks {
         ||!((View)get(service,"revisionButton")).isShown())throw new AssertionError("Did not restore style controls");
    });
   }finally{var restore=prefs.edit();if(has)restore.putBoolean(key,before);else restore.remove(key);restore.commit();}
+ }
+ static void recordingDotsBalance(Instrumentation in,android.os.Bundle options)throws Exception{
+  var c=in.getTargetContext();
+  if(!c.getPackageName().endsWith(".factory52b")||!android.os.Build.FINGERPRINT.contains("sdk_gphone")
+     ||android.provider.Settings.Global.getInt(c.getContentResolver(),"airplane_mode_on",0)!=1)
+   throw new AssertionError("Dedicated offline QA app only");
+  var pref=c.getSharedPreferences(DictationOverlayService.PREFS,0);var old=pref.getAll();
+  var ui=in.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+  Object service=null;
+  try{
+   pref.edit().putString("engine","GIGA4").commit();
+   boolean collapsed=!"independent".equals(options.getString("dotsPanel","collapsed"));
+   main(in,()->DictationKeyboardTools.collapseSwitch(c).setChecked(collapsed));
+   int selectedSide=Integer.parseInt(options.getString("dotsSide","1"));
+   DictationAppearance.savePosition(c,selectedSide,-107,10);
+   for(boolean dark:new boolean[]{Boolean.parseBoolean(options.getString("dotsDark","false"))}){
+    shell(ui,"cmd uimode night "+(dark?"yes":"no"));SystemClock.sleep(700);
+    service=focusedFixture(in,ui);
+    for(int side:new int[]{selectedSide}){
+     final Object live=service;
+     main(in,()->{DictationAppearance.savePosition(c,side,-107,10);
+      invoke(live,"loadStyle",NONE);invoke(live,"update",NONE);});
+     SystemClock.sleep(1200);
+     var root=ui.getRootInActiveWindow();
+     var editors=root==null?java.util.List.<AccessibilityNodeInfo>of():root.findAccessibilityNodeInfosByText("before");
+     if(editors.isEmpty())throw new AssertionError("Synthetic text field missing");
+     var targetBounds=new android.graphics.Rect();editors.get(0).getBoundsInScreen(targetBounds);
+     shell(ui,"input tap "+targetBounds.centerX()+" "+targetBounds.centerY());
+     SystemClock.sleep(700);main(in,()->invoke(live,"update",NONE));
+     // Use the user's actual Fairy tap; do not fake a capture flag or transcript.
+     tapWithShell(in,ui,(View)get(live,"fairyHit"));
+     for(int i=0;i<100&&!(Boolean)get(live,"capture");i++)SystemClock.sleep(150);
+     if(!(Boolean)get(live,"capture")){
+      shell(ui,"screencap -p /sdcard/dots-200-failed.png");
+      throw new AssertionError("Actual recording did not start: dark="+dark+" side="+side+" gate="+get(live,"lastGate")+" token="+get(live,"token")+" waiting="+get(live,"waiting")+" failure="+get(live,"lastFailure"));
+     }
+     SystemClock.sleep(900);
+     if("open".equals(options.getString("dotsPanel"))){
+      tapWithShell(in,ui,(View)get(live,"takeCategoriesChip"));SystemClock.sleep(300);
+      if(get(live,"inlineTools")==null)throw new AssertionError("Arrow did not reveal tools");
+     }
+     main(in,()->{
+      var pill=new android.graphics.Rect();
+      if(!(Boolean)invoke(live,"recordingPillBounds",new Class<?>[]{android.graphics.Rect.class},pill))throw new AssertionError("Missing pill");
+      var dots=(View)get(live,"hint");var cancel=(TextView)get(live,"x");
+      var buttons=KeyboardButtonAppearance.load(c);float den=c.getResources().getDisplayMetrics().density;
+      float center=dots.getLeft()+dots.getWidth()/2f+dots.getTranslationX();
+      float radius=(2.35f*buttons.scale()+.9f)*den,spread=8*den*buttons.scale();
+      float cancelCenter=cancel.getLeft()+cancel.getWidth()/2f;
+      var ink=new android.graphics.Rect();cancel.getPaint().getTextBounds("×",0,1,ink);
+      float frameGap=side>0?pill.right-.9f*den-(center+spread+radius):center-spread-radius-(pill.left+.9f*den);
+      float cancelGap=Math.abs(center-cancelCenter)-spread-radius-ink.width()/2f;
+      if(Math.abs(frameGap-cancelGap)>3*den||frameGap<5*den||cancelGap<5*den)
+       throw new AssertionError("Unbalanced dots: frame="+frameGap/den+" cancel="+cancelGap/den);
+      if(cancel.getWidth()!=Math.round(buttons.hit()*den)||cancel.getHeight()!=Math.round(buttons.hit()*den))
+       throw new AssertionError("Cancel hit target changed");
+      int[] cp=new int[2];cancel.getLocationOnScreen(cp);
+      var cancelCore=new android.graphics.Rect(cp[0],cp[1],cp[0]+cancel.getWidth(),cp[1]+cancel.getHeight());cancelCore.inset(Math.round(14*den),Math.round(14*den));
+      for(String name:new String[]{"takeRememberChip","takeStylesChip","takeCategoriesChip","inlineTools"}){
+       var tool=(View)get(live,name);if(tool==null||!tool.isShown())continue;
+       int[] tp=new int[2];tool.getLocationOnScreen(tp);
+       var bounds=new android.graphics.Rect(tp[0],tp[1],tp[0]+tool.getWidth(),tp[1]+tool.getHeight());
+       if(android.graphics.Rect.intersects(cancelCore,bounds))throw new AssertionError("Cancel covered by "+name);
+      }
+      if("open".equals(options.getString("dotsPanel"))){
+       var row=(View)get(live,"inlineTools");var arrow=(View)get(live,"takeCategoriesChip");
+       int[] rp=new int[2],ap=new int[2];row.getLocationOnScreen(rp);arrow.getLocationOnScreen(ap);
+       boolean above=rp[1]+row.getHeight()<=ap[1];
+       if(!above&&(side>0?rp[0]+row.getWidth()>ap[0]:rp[0]<ap[0]+arrow.getWidth()))
+        throw new AssertionError("Tools open towards the pill instead of away from it");
+       var pencil=(View)get(live,"inlineStyle");var remember=(View)get(live,"inlineRemember");
+       if(pencil!=null&&remember!=null&&(side>0?pencil.getLeft()<remember.getLeft():pencil.getLeft()>remember.getLeft()))
+        throw new AssertionError("Tool order is not mirrored");
+      }
+      if(RecordingDots.hop(0,150,true)<.99f||RecordingDots.hop(1,330,true)<.99f||RecordingDots.hop(2,510,true)<.99f)
+       throw new AssertionError("Animation changed");
+     });
+     shell(ui,"screencap -p /sdcard/dots-200-"+(dark?"dark":"light")+"-"+(side>0?"right":"left")+"-"+options.getString("dotsPanel","collapsed")+".png");
+     tapWithShell(in,ui,(View)get(live,"x"));
+     for(int i=0;i<30&&((Boolean)get(live,"capture")||(Long)get(live,"token")!=0);i++)SystemClock.sleep(100);
+     if((Boolean)get(live,"capture")||(Long)get(live,"token")!=0)throw new AssertionError("Cancel tap did not stop recording");
+    }
+   }
+  }finally{
+   if(service!=null){final Object live=service;main(in,()->invoke(live,"abort",new Class<?>[]{boolean.class},true));}
+   var e=pref.edit().clear();
+   for(var item:old.entrySet()){
+    Object v=item.getValue();String k=item.getKey();
+    if(v instanceof String x)e.putString(k,x);else if(v instanceof Boolean x)e.putBoolean(k,x);
+    else if(v instanceof Integer x)e.putInt(k,x);else if(v instanceof Long x)e.putLong(k,x);
+    else if(v instanceof Float x)e.putFloat(k,x);
+   }
+   e.commit();
+  }
  }
  static void factoryChipSpacing(Instrumentation in)throws Exception{
   var c=in.getTargetContext();
