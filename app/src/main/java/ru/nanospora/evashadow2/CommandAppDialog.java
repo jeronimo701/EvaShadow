@@ -8,6 +8,10 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.TypefaceSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,7 +30,13 @@ import java.util.List;
 final class CommandAppDialog {
     private static final int PANEL=0xff251d34, BORDER=0xff514067, ROW=0xff38294b;
     private static final int CHOSEN=0xff503967, INK=0xfff6edff, MUTED=0xffc8b8d8, HIGHLIGHT=0xffe6ceff;
-    record Choice(String title, String detail, boolean selected, Runnable action, boolean dismissFirst) {
+    record Choice(String title, String detail, boolean selected, Runnable action, boolean dismissFirst, Typeface previewFace) {
+        Choice(String title,String detail,boolean selected,Runnable action,boolean dismissFirst) {
+            this(title,detail,selected,action,dismissFirst,null);
+        }
+        Choice(String title,String detail,boolean selected,Runnable action,Typeface previewFace) {
+            this(title,detail,selected,action,true,previewFace);
+        }
         Choice(String title,String detail,boolean selected,Runnable action) {
             this(title,detail,selected,action,true);
         }
@@ -76,7 +86,7 @@ final class CommandAppDialog {
                 @Override public View getView(int index,View reusable,ViewGroup parent){
                     Choice choice=getItem(index);
                     Button row=reusable instanceof Button button?button:button(activity,"",false,false);
-                    row.setText(choice.detail()==null?choice.title():choice.title()+"\n"+choice.detail());
+                    row.setText(choiceText(choice));
                     row.setBackground(choiceBackground(activity,false,choice.selected()));
                     row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
                     row.setPadding(dp(activity,13),dp(activity,8),dp(activity,13),dp(activity,8));
@@ -101,6 +111,8 @@ final class CommandAppDialog {
             button.setOnClickListener(v->{if(action.dismissFirst())dialog.dismiss();if(action.action()!=null)action.action().run();});
         }
         dialog.setContentView(panel);
+        if((activity.getClass()==MainActivity.class||activity instanceof OfflineChatActivity)&&AppTypography.selected(activity)!=AppTypography.Option.SYSTEM)
+            new AppTypography(panel);
         dialog.show();
         Window window=dialog.getWindow();
         if(window!=null){
@@ -112,6 +124,18 @@ final class CommandAppDialog {
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
         return dialog;
+    }
+
+    private static CharSequence choiceText(Choice choice){
+        String title=choice.title();
+        String value=choice.detail()==null?title:title+"\n"+choice.detail();
+        if(choice.previewFace()==null)return value;
+        // Font spans survive the dialog-wide app typography pass and do not
+        // leak the preview face when the scrollable list reuses a row.
+        SpannableString display=new SpannableString(value);
+        display.setSpan(new TypefaceSpan(choice.previewFace()),0,value.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        display.setSpan(new RelativeSizeSpan(1.14f),0,title.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return display;
     }
 
     private static ScrollView scroller(Activity activity){

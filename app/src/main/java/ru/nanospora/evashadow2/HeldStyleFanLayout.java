@@ -16,11 +16,34 @@ final class HeldStyleFanLayout {
                     &&top<t.bottom()+gap&&bottom()+gap>t.top;
         }
     }
+    /** Last-resort compact grid inside the safe band, ordered nearest the pencil. */
+    static List<Tile> strip(int left,int top,int right,int bottom,int anchorX,int anchorY,
+                            int w,int h,int gap,int count,Tile... reserved){
+        if(w<1||h<1||gap<0||count<1||right-left<w||bottom-top<h)return List.of();
+        List<Scored> eligible=new ArrayList<>();
+        int cols=(right-left+gap)/(w+gap),full=cols*w+(cols-1)*gap;
+        int start=anchorX<(left+right)/2?left:right-full;
+        for(int y=bottom-h;y>=top;y-=h+gap)for(int k=0;k<cols;k++){
+            var tile=new Tile(start+k*(w+gap),y,w,h);
+            boolean occupied=false;
+            if(reserved!=null)for(Tile block:reserved)if(block!=null&&tile.overlaps(block,gap)){occupied=true;break;}
+            if(!occupied)eligible.add(new Scored(tile,Math.hypot(tile.cx()-anchorX,tile.cy()-anchorY)));
+        }
+        eligible.sort(Comparator.comparingDouble(Scored::score));
+        if(eligible.size()<count)return List.of();
+        var result=new ArrayList<Tile>();
+        for(int i=0;i<count;i++)result.add(eligible.get(i).tile());
+        return List.copyOf(result);
+    }
     private record Scored(Tile tile,double score){}
     private HeldStyleFanLayout(){}
 
     static List<Tile> place(int left,int top,int right,int bottom,int anchorX,int anchorY,
                             int width,int height,int gap,int count){
+        return place(left,top,right,bottom,anchorX,anchorY,width,height,gap,count,new Tile[0]);
+    }
+    static List<Tile> place(int left,int top,int right,int bottom,int anchorX,int anchorY,
+                            int width,int height,int gap,int count,Tile... reserved){
         if(width<1||height<1||count<1||left>=right||top>=bottom)return List.of();
         var candidates=new ArrayList<Scored>();
         var noCover=new Tile(anchorX-height/2,anchorY-height/2,height,height);
@@ -36,6 +59,10 @@ final class HeldStyleFanLayout {
                 double dx=Math.cos(theta)*radius,dy=Math.sin(theta)*radius;
                 var tile=new Tile(anchorX+(int)Math.round(dx)-width/2,anchorY+(int)Math.round(dy)-height/2,width,height);
                 if(tile.left<left||tile.top<top||tile.right()>right||tile.bottom()>bottom||tile.overlaps(noCover,gap))continue;
+                boolean hitReserved=false;
+                if(reserved!=null)for(Tile blocked:reserved)
+                    if(blocked!=null&&tile.overlaps(blocked,gap)){hitReserved=true;break;}
+                if(hitReserved)continue;
                 double cost=radius+Math.max(0,dy)*.35+(dy>height*.40?width*.70:0)
                         +Math.max(0,-inward*dx)*.22;
                 candidates.add(new Scored(tile,cost));

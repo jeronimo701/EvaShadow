@@ -21,7 +21,3 @@ These credits do not imply affiliation with or endorsement by any upstream autho
 - [XZ for Java 1.10](https://github.com/tukaani-project/xz-java/tree/v1.10), permissive [COPYING](https://github.com/tukaani-project/xz-java/blob/v1.10/COPYING).
   JAR SHA-256: 95c63c1a55b22dd6453890a419cc1a640f790bbf7d8ae82db1e30aefefb08888.
 - [Kiwix](https://kiwix.org/) provides optional editions user-downloadable separately; no ZIM or Kiwix app code is bundled. Articles originate from Wikimedia projects; follow each article’s attribution/history and license. See https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use for applicable content terms.
-
-## Offline chat engine
-
-[llama.cpp b13032](https://github.com/ggml-org/llama.cpp/tree/845648f8a0a74c018feeb2209df046b16cb7522a) under MIT. The bundled notice is in app/src/main/assets/llama.cpp-LICENSE.txt; native build settings and hashes are in LOCAL-CHAT.md. Model weights are downloaded separately and retain their own licenses.

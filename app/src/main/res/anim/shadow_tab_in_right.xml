@@ -1,1 +1,7 @@
-<set xmlns:android="http://schemas.android.com/apk/res/android" android:interpolator="@android:anim/decelerate_interpolator"><translate android:fromXDelta="26%" android:toXDelta="0%" android:duration="205"/><alpha android:fromAlpha="0.65" android:toAlpha="1" android:duration="205"/></set>
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="true" android:interpolator="@android:interpolator/fast_out_slow_in">
+    <translate android:fromXDelta="14%" android:toXDelta="0%" android:duration="245"/>
+    <scale android:fromXScale="0.974" android:toXScale="1"
+        android:fromYScale="0.974" android:toYScale="1" android:pivotX="50%" android:pivotY="50%" android:duration="245"/>
+    <alpha android:fromAlpha="0.86" android:toAlpha="1" android:duration="245"/>
+</set>

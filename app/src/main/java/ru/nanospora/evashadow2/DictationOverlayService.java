@@ -65,6 +65,7 @@ public final class DictationOverlayService extends AccessibilityService {
         return keyboard;
     }
     private DictationAppearance.Settings style=DictationAppearance.defaults();
+    private KeyboardButtonAppearance.Settings buttons=KeyboardButtonAppearance.defaults();
     private static String recovery="",recoveryLatest="";
     private static long recoveryTime,recoveryOwner;
     private static boolean recoveryUncertain,recoveryLatestUncertain;
@@ -95,7 +96,11 @@ public final class DictationOverlayService extends AccessibilityService {
         else if(DictationFeedback.KEEP.equals(key)&&!DictationFeedback.keepLast(prefs)){
             LastDictationStorage.clear(this);this.lastTake.reset();this.keepTake=false;
         }
-        else if(DictationAppearance.isAppearanceKey(key)){
+        else if(DictationKeyboardTools.isKey(key)){
+            if(!DictationKeyboardTools.remember(this))rememberCurrentTake=false;
+            if(!this.down){render();scheduleWindowCheck();}
+        }
+        else if(DictationAppearance.isAppearanceKey(key)||KeyboardButtonAppearance.isKey(key)){
             loadStyle();
             if(!this.down){render();scheduleWindowCheck();}
         }
@@ -113,7 +118,16 @@ public final class DictationOverlayService extends AccessibilityService {
     private DictationExpertRules expert=DictationExpertRules.defaults();
     private DictationPolish.Mode polishMode=DictationPolish.Mode.RAW;
 
-    private TextView takeStylesChip,takeStyleBusyLabel;
+    private static final String REMEMBER = "\u0417\u0430\u043f\u043e\u043c\u043d\u0438\u0442\u044c";
+    private TextView takeStylesChip,takeStyleBusyLabel,takeRememberChip,takeCategoriesChip;
+    private PopupWindow takeCategoriesPopup;
+    private LinearLayout inlineTools;
+    private TextView inlineStyle,inlineTranslation,inlineRemember;
+    private boolean categoriesExpanded;
+    private DictationTranslation.Direction takeTranslation;
+    private DictationTranslation.Job translationJob;
+    private boolean translating;
+    private boolean rememberCurrentTake;
     private boolean takeStyleRunning;
     private PopupWindow takeStylesPopup;
     private Field takeStyleField;
@@ -153,6 +167,11 @@ public final class DictationOverlayService extends AccessibilityService {
         return takeStyleKeyboard.samePositionAndContext(keyboard.snapshot(host.pkg,host.window,keyboard.epoch(),24));
     }
     private void dismissTakeStylesChip(){
+        dismissTakeRememberChip();
+        dismissPencilOnly();
+        dismissCategoriesChip();
+    }
+    private void dismissPencilOnly(){
         TextView chip=takeStylesChip;takeStylesChip=null;
         if(chip!=null)try{wm.removeViewImmediate(chip);}catch(RuntimeException ignored){}
     }
@@ -161,39 +180,118 @@ public final class DictationOverlayService extends AccessibilityService {
         PopupWindow popup=takeStylesPopup;takeStylesPopup=null;
         if(popup!=null){popup.setOnDismissListener(null);popup.dismiss();}
         takeStyleField=null;takeStyleKeyboard=null;takeStyleNode=null;
-        takeStyleSelected=null;takeStyleOriginal=null;takeStyleRunning=false;
+        closeCategoriesPopup();
+        if(translationJob!=null){translationJob.cancel();translationJob=null;}
+        takeTranslation=null;translating=false;markedFinalNote=null;
+        takeStyleSelected=null;takeStyleOriginal=null;takeStyleRunning=false;rememberCurrentTake=false;
+    }
+    private DictationGlass glass(int radius,boolean selected){
+        int tint=style.brighten(style.tint(capture?0xff74429a:0xff594870));
+        return new DictationGlass(getResources().getDisplayMetrics().density,radius,tint,selected);
+    }
+    private record ChipMaterial(KeyboardButtonAppearance.Settings settings,boolean night,boolean selected){}
+    private void applyChipGlass(View v,boolean selected){
+        var key=new ChipMaterial(buttons,nightGlass(),selected);
+        if(key.equals(v.getTag())&&v.getBackground()!=null)return;
+        v.setBackground(buttons.chip(getResources().getDisplayMetrics().density,key.night(),selected));
+        v.setTag(key);
+    }
+    private boolean lightButtonInk(){
+        if(nightGlass())return true;
+        int tint=buttons.tint(false);
+        float tone=(.2126f*android.graphics.Color.red(tint)+.7152f*android.graphics.Color.green(tint)
+                +.0722f*android.graphics.Color.blue(tint));
+        float coverage=(.02f+.93f*buttons.matte()/100f)*buttons.alpha();
+        return 248+(tone-248)*coverage<128;
+    }
+    private void actionInk(TextView v){
+        if(lightButtonInk()){
+            v.setTextColor(0xfffcf5ff);
+            v.setShadowLayer(dp(1)*1.25f,0,dp(1)*.5f,0xe4191028);
+        }else glassInk(v);
+    }
+    private int chipHit(){return dp(buttons.hit());
+    }
+    private int layoutButton(int size){return dp(Math.max(48,buttons.scaled(size)));
+    }
+    private boolean nightGlass(){
+        return (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+    private void glassInk(TextView v){
+        v.setTextColor(nightGlass()?0xfffcf5ff:0xff291c43);
+        v.setShadowLayer(dp(1)*1.25f,0,dp(1)*.5f,nightGlass()?0xe4191028:0xeafffaff);
     }
     private GradientDrawable takeStyleBackground(boolean hot){
         var bg=new GradientDrawable();
-        bg.setColor(hot?0xff7d4da2:0xff39274c);bg.setCornerRadius(dp(18));bg.setStroke(dp(1),0xffb490d4);
+        bg.setColor(nightGlass()?0xc320152f:0xcafaf4ff);bg.setCornerRadius(dp(18));bg.setStroke(dp(1),0xa6ac8bdf);
         return bg;
+    }
+    // Only custom glass/glyphs paint these transparent surfaces.
+    private static void plainOverlaySurface(View view){
+        view.setOutlineProvider(null);
+        view.setElevation(0);
+        view.setDefaultFocusHighlightEnabled(false);
     }
     private void syncTakeStylesChip(){
         boolean eligible=token!=0&&capture&&!finalizing&&!blocked&&(hold?down:bufferedDelivery)
                 &&(takeStyleField!=null||takeStyleKeyboard!=null)&&overlay!=null&&overlay.isAttachedToWindow();
         if(!eligible){dismissTakeStylesChip();return;}
-        if(hold&&heldStylePanel!=null)return;
+        if(!hold&&DictationKeyboardTools.collapsed(this)){
+            dismissTakeRememberChip();dismissPencilOnly();
+            if(DictationKeyboardTools.any(this))syncCategoriesChip(true);else dismissCategoriesChip();
+            return;
+        }
+        if(!hold&&DictationKeyboardTools.translation(this))syncCategoriesChip(false);
+        else dismissCategoriesChip();
+        if(!DictationKeyboardTools.styles(this)){
+            dismissPencilOnly();closeHeldStyles();closeLiveStyleChooser();
+            if(takeStyleOriginal==null)takeStyleSelected=null;
+            if(!DictationKeyboardTools.remember(this)){dismissTakeRememberChip();return;}
+            int flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    |WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+            if(hold)flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            int[] at=new int[2];fairyHit.getLocationOnScreen(at);
+            Rect screen=display();
+            int w=chipHit(),h=chipHit();
+            int near=layout.x-dp(8)-w;
+            int right=layout.x+layout.width+dp(8);
+            int left=near>=screen.left+dp(4)?near:right;
+            int top=at[1]+(fairyHit.getHeight()-h)/2;
+            if(hold){left=at[0]+(fairyHit.getWidth()-w)/2;top=at[1]+fairyHit.getHeight()+dp(6);}
+            else if(left+w>screen.right-dp(4)){left=at[0]+(fairyHit.getWidth()-w)/2;top=at[1]-h-dp(8);}
+            try { placeTakeRememberChip(left,top,flags,screen); }
+            catch (RuntimeException refused) { dismissTakeRememberChip(); }
+            return;
+        }
+        if(hold&&heldStylePanel!=null){
+            int ime=keyboardTop();
+            if(ime>0&&heldStylePanel.safeBottom<=ime)return;
+            closeHeldStyles();
+        }
         boolean adding=takeStylesChip==null;
         if(adding){
-            var chip=new TextView(this);chip.setText("✎");chip.setTextColor(0xfff7edff);
+            var chip=new TextView(this);chip.setText("✎");glassInk(chip);
             chip.setTextSize(15);chip.setGravity(Gravity.CENTER);chip.setPadding(dp(4),0,dp(4),0);
             chip.setMaxLines(2);chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            chip.setBackground(takeStyleBackground(false));chip.setElevation(dp(5));
+            applyChipGlass(chip,false);plainOverlaySurface(chip);
             if(!hold){
                 chip.setContentDescription("Стили этой диктовки");
                 chip.setOnClickListener(v->{if(capture&&!hold)showLiveStyleChooser();});
             }else chip.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             takeStylesChip=chip;
         }
+        takeStylesChip.setAlpha(buttons.alpha());
+        applyChipGlass(takeStylesChip,false);actionInk(takeStylesChip);
         if(!hold){
-            takeStylesChip.setTextSize(takeStyleSelected==null?16:11);
+            takeStylesChip.setTextSize(buttons.scale()*(takeStyleSelected==null?16:11));
             takeStylesChip.setText(takeStyleSelected==null?"✎":"✓ "+DictationPolish.label(takeStyleSelected));
             takeStylesChip.setContentDescription(takeStyleSelected==null?"Стили этой диктовки":
                     "Стиль этой диктовки: "+DictationPolish.label(takeStyleSelected));
-        }else takeStylesChip.setText("✎");
+        }else{takeStylesChip.setText("✎");takeStylesChip.setTextSize(15*buttons.scale());}
         int[] p=new int[2];fairyHit.getLocationOnScreen(p);
         int center=p[0]+fairyHit.getWidth()/2;
-        int chipWidth=dp(!hold&&takeStyleSelected!=null?105:48),chipHeight=dp(48);
+        int chipWidth=!hold&&takeStyleSelected!=null?dp(Math.max(78,buttons.scaled(105))):chipHit(),chipHeight=chipHit();
         // The tap version lies beyond the whole status row; the hold version has only the Fairy.
         Rect screen=display();
         int preferredLeft=layout.x-dp(8)-chipWidth;
@@ -209,8 +307,364 @@ public final class DictationOverlayService extends AccessibilityService {
         var params=new WindowManager.LayoutParams(chipWidth,chipHeight,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 flags,PixelFormat.TRANSLUCENT);
         params.gravity=Gravity.TOP|Gravity.LEFT;params.x=left;params.y=top;params.setTitle("Стили диктовки");
-        try{if(adding)wm.addView(takeStylesChip,params);else wm.updateViewLayout(takeStylesChip,params);}
+        try{
+            if(adding)wm.addView(takeStylesChip,params);else wm.updateViewLayout(takeStylesChip,params);
+            syncTakeRememberChip(left,top,chipWidth,chipHeight,flags,screen);
+        }
         catch(RuntimeException refused){dismissTakeStylesChip();}
+    }
+    private void dismissCategoriesChip(){
+        categoriesExpanded=false;removeInlineTools();
+        closeCategoriesPopup();
+        TextView chip=takeCategoriesChip;takeCategoriesChip=null;
+        if(chip!=null)try{wm.removeViewImmediate(chip);}catch(RuntimeException ignored){}
+    }
+    private void closeCategoriesPopup(){
+        var popup=takeCategoriesPopup;takeCategoriesPopup=null;
+        if(popup!=null){popup.setOnDismissListener(null);popup.dismiss();}
+    }
+    private void syncCategoriesChip(boolean collapsed){
+        Rect screen=display();
+        int w=chipHit(),h=chipHit();
+        int[] at=new int[2];fairyHit.getLocationOnScreen(at);
+        int left=layout.x-dp(8)-w,top=at[1]+(fairyHit.getHeight()-h)/2;
+        var pill=new Rect();
+        if(collapsed&&recordingPillBounds(pill)){
+            float density=getResources().getDisplayMetrics().density;
+            int chipInset=Math.round((.9f+(buttons.hit()-buttons.visualChip())/2f)*density);
+            int fairyLeft=fairyHit.getLeft()+fairy.getLeft();
+            int fairyRight=fairyLeft+fairy.getWidth();
+            int gap=Math.max(dp(2),side>0?fairyLeft-pill.right:pill.left-fairyRight);
+            left=matchingCategoryX(layout.x,pill,gap,w,chipInset,side>0);
+            top=layout.y+pill.centerY()-h/2;
+        }else if(left<screen.left+dp(4))left=layout.x+layout.width+dp(8);
+        if(!collapsed||left<screen.left+dp(4)||left+w>screen.right-dp(4)){
+            left=at[0]+(fairyHit.getWidth()-w)/2;
+            top=at[1]-h-dp(8);
+        }
+        left=Math.max(screen.left+dp(4),Math.min(screen.right-w-dp(4),left));
+        if(top<screen.top+dp(24)){dismissCategoriesChip();return;}
+        boolean add=takeCategoriesChip==null;
+        if(add){
+            var chip=new TranslateGlyph();chip.setTextSize(17);chip.setGravity(Gravity.CENTER);
+            applyChipGlass(chip,false);plainOverlaySurface(chip);takeCategoriesChip=chip;
+        }
+        var chip=takeCategoriesChip;
+        boolean selected=rememberCurrentTake||takeTranslation!=null||takeStyleSelected!=null;
+        chip.setText(collapsed?(categoriesExpanded?"›":selected?"‹ •":"‹"):translationLabel());
+        chip.setContentDescription(collapsed?(categoriesExpanded?"Свернуть инструменты диктовки":
+                selected?"Инструменты диктовки, есть выбранное действие":"Инструменты диктовки"):
+                translationDescription());
+        chip.setOnClickListener(v->{
+            if(!capture||hold||!unlocked())return;
+            if(collapsed)toggleInlineTools();else showTranslationMenu();
+        });
+        actionInk(chip);chip.setTextSize(17*buttons.scale());
+        chip.setAlpha(buttons.alpha());applyChipGlass(chip,false);
+        var params=new WindowManager.LayoutParams(w,h,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                |WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT);
+        params.gravity=Gravity.TOP|Gravity.LEFT;params.x=left;params.y=top;params.setTitle("Инструменты диктовки");
+        try{
+            if(add)wm.addView(chip,params);else wm.updateViewLayout(chip,params);
+            if(collapsed&&categoriesExpanded)positionInlineTools(params,screen);
+            else if(!collapsed){categoriesExpanded=false;removeInlineTools();}
+        }
+        catch(RuntimeException refused){android.util.Log.w("EvaKeyboard", "Inline window refused",refused);dismissCategoriesChip();}
+    }
+    private boolean inlineAllowed(long take){
+        return categoriesExpanded&&take==token&&capture&&!hold&&!finalizing&&!blocked
+                &&unlocked()&&DictationKeyboardTools.collapsed(this);
+    }
+    private void toggleInlineTools(){
+        if(categoriesExpanded){
+            categoriesExpanded=false;closeCategoriesPopup();closeLiveStyleChooser();
+            LinearLayout row=inlineTools;
+            if(row!=null&&android.animation.ValueAnimator.areAnimatorsEnabled()){
+                row.animate().cancel();
+                row.animate().translationX(dp(18)).alpha(0).setDuration(120)
+                        .withEndAction(()->{if(inlineTools==row&&!categoriesExpanded)removeInlineTools();}).start();
+            }else removeInlineTools();
+        }else{
+            removeInlineTools();categoriesExpanded=true;
+        }
+        syncTakeStylesChip();
+    }
+    private void removeInlineTools(){
+        LinearLayout row=inlineTools;inlineTools=null;inlineStyle=inlineTranslation=inlineRemember=null;
+        if(row!=null){
+            row.animate().cancel();
+            for(int i=0;i<row.getChildCount();i++)row.getChildAt(i).animate().cancel();
+            try{wm.removeViewImmediate(row);}catch(RuntimeException ignored){}
+        }
+    }
+    private TextView inlineText(){
+        TextView v=new TextView(this);v.setGravity(Gravity.CENTER);plainOverlaySurface(v);return v;
+    }
+    private void positionInlineTools(WindowManager.LayoutParams anchor,Rect screen){
+        boolean showStyle=DictationKeyboardTools.styles(this),showTranslation=DictationKeyboardTools.translation(this),
+                showRemember=DictationKeyboardTools.remember(this);
+        if(inlineTools!=null&&((inlineStyle!=null)!=showStyle||(inlineTranslation!=null)!=showTranslation||
+                (inlineRemember!=null)!=showRemember))removeInlineTools();
+        boolean add=inlineTools==null;
+        int n=(showStyle?1:0)+(showTranslation?1:0)+(showRemember?1:0),w=chipHit(),h=w;
+        Insets bars=wm.getCurrentWindowMetrics().getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+        int minX=screen.left+bars.left+dp(4),maxX=screen.right-bars.right-dp(4),width=w*n;
+        if(n==0||width>maxX-minX){categoriesExpanded=false;removeInlineTools();return;}
+        int x=anchor.x-width-dp(4),y=anchor.y;
+        boolean left=x>=minX;
+        if(!left){
+            x=anchor.x+anchor.width+dp(4);
+            if(x+width>maxX){
+                x=Math.max(minX,Math.min(maxX-width,anchor.x+anchor.width-width));
+                y=Math.max(screen.top+bars.top,anchor.y-h-dp(4));left=true;
+            }
+        }
+        if(add){
+            inlineTools=new LinearLayout(this);
+            inlineTools.setOrientation(LinearLayout.HORIZONTAL);inlineTools.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            // The bookmark is drawn on a TextView with no text. Text baseline
+            // alignment would offset it against the two labeled neighbors.
+            inlineTools.setBaselineAligned(false);inlineTools.setGravity(Gravity.CENTER_VERTICAL);
+            inlineTools.setClipChildren(true);plainOverlaySurface(inlineTools);
+            long take=token;
+            if(showRemember){
+                inlineRemember=new RememberGlyph();plainOverlaySurface(inlineRemember);
+                inlineRemember.setOnClickListener(v->{
+                    if(!inlineAllowed(take)||!DictationKeyboardTools.remember(this))return;
+                    rememberCurrentTake=!rememberCurrentTake;syncTakeStylesChip();
+                });
+                inlineTools.addView(inlineRemember,new LinearLayout.LayoutParams(w,h));
+            }
+            if(showTranslation){
+                inlineTranslation=new TranslateGlyph();plainOverlaySurface(inlineTranslation);
+                inlineTranslation.setOnClickListener(v->{if(inlineAllowed(take))showTranslationMenu();});
+                inlineTools.addView(inlineTranslation,new LinearLayout.LayoutParams(w,h));
+            }
+            if(showStyle){
+                inlineStyle=inlineText();
+                inlineStyle.setOnClickListener(v->{
+                    if(inlineAllowed(take)){closeCategoriesPopup();showLiveStyleChooser();}
+                });
+                inlineTools.addView(inlineStyle,new LinearLayout.LayoutParams(w,h));
+            }
+        }
+        if(inlineStyle!=null){
+            inlineStyle.setText(takeStyleSelected==null?"✎":"✎✓");
+            inlineStyle.setContentDescription(takeStyleSelected==null?"Стили этой диктовки":
+                    "Стиль этой диктовки: "+DictationPolish.label(takeStyleSelected));
+        }
+        if(inlineTranslation!=null){
+            inlineTranslation.setText(translationLabel());
+            inlineTranslation.setContentDescription(translationDescription());
+        }
+        if(inlineRemember!=null){
+            inlineRemember.setSelected(rememberCurrentTake);
+            inlineRemember.setContentDescription(rememberCurrentTake?"Запомнить в блокнотик, выбрано":"Запомнить в блокнотик");
+        }
+        for(int i=0;i<n;i++){
+            TextView v=(TextView)inlineTools.getChildAt(i);
+            actionInk(v);v.setTextSize(17*buttons.scale());v.setAlpha(buttons.alpha());
+            applyChipGlass(v,v==inlineRemember&&rememberCurrentTake);
+            var lp=v.getLayoutParams();
+            if(lp.width!=w||lp.height!=h){lp.width=w;lp.height=h;v.setLayoutParams(lp);}
+            if(add&&android.animation.ValueAnimator.areAnimatorsEnabled())v.setTranslationX(dp(left?24:-24));
+        }
+        var p=new WindowManager.LayoutParams(width,h,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                |WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT);
+        p.gravity=Gravity.TOP|Gravity.LEFT;p.x=x;p.y=y;p.setTitle("Кнопки этой диктовки");
+        if(add){
+            wm.addView(inlineTools,p);
+            if(android.animation.ValueAnimator.areAnimatorsEnabled())for(int i=0;i<n;i++){
+                View v=inlineTools.getChildAt(i);
+                v.animate().translationX(0).setStartDelay((left?n-i-1:i)*26L).setDuration(170).start();
+            }
+        }else{
+            WindowManager.LayoutParams prev=(WindowManager.LayoutParams)inlineTools.getLayoutParams();
+            if(prev.x!=x||prev.y!=y||prev.width!=width||prev.height!=h)wm.updateViewLayout(inlineTools,p);
+        }
+    }
+    private LinearLayout categoriesRows(){
+        var rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setPadding(dp(6),dp(5),dp(6),dp(5));return rows;
+    }
+    private void showTranslationMenu(){
+        if(takeCategoriesPopup!=null){closeCategoriesPopup();return;}
+        if(!DictationKeyboardTools.translation(this)||!capture||hold)return;
+        closeLiveStyleChooser();
+        long take=token;
+        var rows=categoriesRows();
+        addRevisionLabel(rows,"Офлайн-перевод · на эту диктовку");
+        translationRow(rows,take,DictationTranslation.Direction.RU_TO_EN,"Русский → Английский");
+        translationRow(rows,take,DictationTranslation.Direction.EN_TO_RU,"Английский → Русский");
+        if(takeTranslation!=null)addRevisionAction(rows,"Не переводить",v->{takeTranslation=null;closeCategoriesPopup();syncTakeStylesChip();});
+        showCategoriesRows(rows);
+    }
+    private void translationRow(LinearLayout rows,long take,DictationTranslation.Direction direction,String label){
+        addRevisionAction(rows,(direction==takeTranslation?"✓ ":"")+label,v->{
+            if(token!=take||!capture||hold)return;
+            takeTranslation=direction;takeStyleSelected=null;closeCategoriesPopup();closeLiveStyleChooser();syncTakeStylesChip();
+        });
+    }
+    private void showCategoriesRows(LinearLayout rows){
+        if(overlay==null||layout==null||takeCategoriesChip==null)return;
+        int width=Math.min(dp(278),display().width()-dp(20));
+        int height=Math.min(dp(220),Math.max(dp(94),layout.y-dp(28)));
+        var scroll=new ScrollView(this);scroll.addView(rows);
+        var popup=new PopupWindow(scroll,width,-2,false);
+        scroll.setLayoutParams(new android.view.ViewGroup.LayoutParams(-1,-2));
+        popup.setBackgroundDrawable(takeStyleBackground(false));popup.setElevation(dp(5));
+        popup.setOutsideTouchable(true);popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
+        popup.setOnDismissListener(()->{if(takeCategoriesPopup==popup)takeCategoriesPopup=null;});
+        takeCategoriesPopup=popup;
+        rows.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+        height=Math.min(height,rows.getMeasuredHeight());
+        popup.setHeight(height);
+        try{popup.showAsDropDown(overlay,side>0?-dp(9):dp(9),-height-overlay.getHeight()-dp(7),side>0?Gravity.RIGHT:Gravity.LEFT);}
+        catch(RuntimeException refused){closeCategoriesPopup();}
+    }
+    private void dismissTakeRememberChip(){
+        TextView chip=takeRememberChip;takeRememberChip=null;
+        if(chip!=null)try{wm.removeViewImmediate(chip);}catch(RuntimeException ignored){}
+    }
+    private void syncTakeRememberChip(int pencilLeft,int pencilTop,int pencilWidth,int pencilHeight,int flags,Rect screen){
+        if(!DictationKeyboardTools.remember(this)){dismissTakeRememberChip();return;}
+        int gap=dp(6),w=chipHit(),h=chipHit();
+        Insets bars=wm.getCurrentWindowMetrics().getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+        int minX=screen.left+bars.left+dp(4),maxX=screen.right-bars.right-w-dp(4);
+        if(maxX<minX){dismissTakeRememberChip();return;}
+        int left=pencilLeft-w-gap;
+        int top=pencilTop+(pencilHeight-h)/2;
+        if(hold){
+            left=Math.max(minX,Math.min(maxX,pencilLeft+(pencilWidth-w)/2));
+            top=pencilTop+pencilHeight+gap;
+            if(top+h>screen.bottom-bars.bottom)top=pencilTop-h-gap;
+        }else if(left<minX){
+            int right=layout.x+layout.width+dp(8);
+            if(right+w<=screen.right-bars.right-dp(4)&&pencilLeft<layout.x)left=right;
+            else{left=Math.max(minX,Math.min(maxX,pencilLeft));top=pencilTop-h-gap;}
+        }
+        placeTakeRememberChip(left,top,flags,screen);
+    }
+    private void placeTakeRememberChip(int left,int top,int flags,Rect screen){
+        int w=chipHit(),h=chipHit();
+        Insets bars=wm.getCurrentWindowMetrics().getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+        int minX=screen.left+bars.left+dp(4),maxX=screen.right-bars.right-w-dp(4);
+        if(maxX<minX){dismissTakeRememberChip();return;}
+        left=Math.max(minX,Math.min(maxX,left));
+        if(top+h>screen.bottom-bars.bottom)top=screen.bottom-bars.bottom-h;
+        if(top<screen.top+bars.top){dismissTakeRememberChip();return;}
+        boolean add=takeRememberChip==null;
+        if(add){
+            takeRememberChip=new RememberGlyph();
+            plainOverlaySurface(takeRememberChip);
+            if(hold)takeRememberChip.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            else takeRememberChip.setOnClickListener(v->{
+                if(token==0||!capture||hold||finalizing||blocked||!unlocked()||!DictationKeyboardTools.remember(this))return;
+                rememberCurrentTake=!rememberCurrentTake;
+                updateTakeRememberLabel(rememberCurrentTake);
+            });
+        }
+        updateTakeRememberLabel(rememberCurrentTake);
+        var params=new WindowManager.LayoutParams(w,h,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,flags,PixelFormat.TRANSLUCENT);
+        params.gravity=Gravity.TOP|Gravity.LEFT;params.x=left;params.y=top;params.setTitle(REMEMBER);
+        if(add)wm.addView(takeRememberChip,params);else wm.updateViewLayout(takeRememberChip,params);
+    }
+    private void updateTakeRememberLabel(boolean selected){
+        if(takeRememberChip==null)return;
+        takeRememberChip.setAlpha(buttons.alpha());
+        takeRememberChip.setContentDescription(REMEMBER);
+        takeRememberChip.setSelected(selected);
+        applyChipGlass(takeRememberChip,selected);
+        takeRememberChip.invalidate();
+    }
+    private CharSequence translationLabel(){
+        return takeTranslation==null?"":takeTranslation==DictationTranslation.Direction.RU_TO_EN?"EN":"RU";
+    }
+    private String translationDescription(){
+        if(takeTranslation==null)return "Переводчик диктовки";
+        return takeTranslation==DictationTranslation.Direction.RU_TO_EN
+                ?"Переводчик диктовки: на английский":"Переводчик диктовки: на русский";
+    }
+    /** Two speech bubbles with exchange arrows; matches the bookmark's glass ink. */
+    private final class TranslateGlyph extends TextView {
+        private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path mark=new Path();
+        TranslateGlyph(){
+            super(DictationOverlayService.this);
+            setGravity(Gravity.CENTER);
+            mark.moveTo(4.5f,3.3f);mark.lineTo(15.5f,3.3f);mark.quadTo(17.5f,3.3f,17.5f,5.3f);
+            mark.lineTo(17.5f,9.5f);mark.quadTo(17.5f,11.3f,15.5f,11.3f);
+            mark.lineTo(7.3f,11.3f);mark.lineTo(3.4f,14.1f);mark.lineTo(3.4f,5.3f);
+            mark.quadTo(3.4f,3.3f,4.5f,3.3f);mark.close();
+            mark.moveTo(7,7.4f);mark.lineTo(13.9f,7.4f);
+            mark.moveTo(12.1f,5.7f);mark.lineTo(13.9f,7.4f);mark.lineTo(12.1f,9.0f);
+            mark.moveTo(19.8f,9.2f);mark.quadTo(21,9.7f,21,11.3f);mark.lineTo(21,21.1f);
+            mark.lineTo(17.0f,18.4f);mark.lineTo(10.2f,18.4f);mark.quadTo(8.4f,18.4f,8.4f,16.5f);
+            mark.lineTo(8.4f,13.6f);
+            mark.moveTo(17.6f,15.3f);mark.lineTo(11.8f,15.3f);
+            mark.moveTo(13.5f,13.7f);mark.lineTo(11.8f,15.3f);mark.lineTo(13.5f,16.8f);
+            pen.setStyle(Paint.Style.STROKE);pen.setStrokeCap(Paint.Cap.ROUND);pen.setStrokeJoin(Paint.Join.ROUND);
+        }
+        @Override protected void onDraw(Canvas canvas){
+            super.onDraw(canvas);
+            if(length()!=0)return;
+            float size=Math.min(dp(buttons.scaled(24)),.73f*Math.min(getWidth(),getHeight()));
+            if(size<=0)return;
+            int state=canvas.save();canvas.translate((getWidth()-size)/2,(getHeight()-size)/2);
+            canvas.scale(size/24f,size/24f);
+            boolean light=lightButtonInk();
+            pen.setStrokeWidth(2.55f);pen.setColor(light?0x8539254c:0xa8fffaff);
+            canvas.drawPath(mark,pen);
+            pen.setStrokeWidth(1.57f);pen.setColor(getCurrentTextColor());canvas.drawPath(mark,pen);
+            canvas.restoreToCount(state);
+        }
+    }
+    private final class RememberGlyph extends TextView {
+        private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path bookmark=new Path(),check=new Path();
+        RememberGlyph(){
+            super(DictationOverlayService.this);
+            bookmark.moveTo(6,3.25f);bookmark.lineTo(18,3.25f);bookmark.lineTo(18,20.5f);
+            bookmark.lineTo(12,16.6f);bookmark.lineTo(6,20.5f);bookmark.close();
+            check.moveTo(9.3f,10);check.lineTo(11.35f,12);check.lineTo(15.1f,8.25f);
+        }
+        @Override protected void onDraw(Canvas canvas){
+            super.onDraw(canvas);
+            float size=dp(buttons.scaled(24));
+            int saved=canvas.save();
+            canvas.translate((getWidth()-size)/2f,(getHeight()-size)/2f);
+            canvas.scale(size/24f,size/24f);
+            pen.setStrokeWidth(1.7f);
+            pen.setStrokeJoin(Paint.Join.ROUND);
+            pen.setStrokeCap(Paint.Cap.ROUND);
+            boolean lit=this==takeRememberChip||this==inlineRemember?lightButtonInk():nightGlass();
+            pen.setColor(lit?0x9039254c:0xd8fffaff);pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(2.7f);
+            pen.setShadowLayer(.9f,0f,.55f,0xb5261832);
+            canvas.drawPath(bookmark,pen);pen.clearShadowLayer();
+            pen.setStrokeWidth(1.8f);pen.setColor(lit?0xfffbf4ff:0xff302049);
+            pen.setStyle(isSelected()?Paint.Style.FILL_AND_STROKE:Paint.Style.STROKE);
+            canvas.drawPath(bookmark,pen);
+            if(isSelected()){
+                pen.setStyle(Paint.Style.STROKE);pen.setColor(lit?0xff39234b:0xfffbf4ff);
+                canvas.drawPath(check,pen);
+            }
+            canvas.restoreToCount(saved);
+        }
+    }
+    private HeldStyleFanLayout.Tile takeRememberBounds(){return touchBounds(takeRememberChip);}
+    private HeldStyleFanLayout.Tile touchBounds(View chip){
+        if(chip==null||!chip.isAttachedToWindow()||chip.getWidth()==0)return null;
+        int[] p=new int[2];chip.getLocationOnScreen(p);
+        return new HeldStyleFanLayout.Tile(p[0],p[1],chip.getWidth(),chip.getHeight());
+    }
+    private boolean releasedOnTakeRemember(float x,float y){
+        var b=takeRememberBounds();
+        return b!=null&&x>=b.left()&&x<b.right()&&y>=b.top()&&y<b.bottom();
     }
     private boolean releasedOnTakeStyles(float x,float y){
         if(takeStylesChip==null||!takeStylesChip.isAttachedToWindow())return false;
@@ -229,18 +683,15 @@ public final class DictationOverlayService extends AccessibilityService {
         if(!takeStyleContextStillValid()){saveTakeStyleDraft(STYLE_FIELD_CHANGED);return;}
         String original=takeStyleOriginal;
         if(mode==DictationPolish.Mode.RAW){commitTakeStyle(take,original);return;}
-        if(!DictationPolish.start(this,mode,original,result->{
-            if(take==token&&takeStyleOriginal!=null)commitTakeStyle(take,result);
-        },true)){
-            if(DictationPolish.exceedsLimit(this,mode,original))note(DictationPolish.lengthWarning(this,mode));
-            else if(!DictationPolish.playful(mode)&&!DictationPolish.editorModelInstalled(this))
-                note("Скачай "+DictationPolish.editorModelLabel(this)+" в «Чате». Вставляю исходный текст.");
-            else if(!DictationPolish.playful(mode)&&!DictationPolish.editorModelHasMemory(this))
-                note("Сейчас не хватает памяти для "+DictationPolish.editorModelLabel(this)+". Вставляю исходный текст.");
-            else note("Обработка стиля сейчас недоступна. Вставляю исходный текст.");
-            commitTakeStyle(take,original);
-        }else if(!DictationPolish.playful(mode)){takeStyleRunning=true;render();}
+        takeStyleRunning=true;render();
+        styleJob=DictationPolish.start(this,mode,original,true,result->{
+            if(take!=token||takeStyleOriginal==null)return;
+            styleJob=null;
+            if(result.state()!=DictationPolish.PreviewState.DONE)note(DictationPolish.warning(this,mode,result.state(),true));
+            commitTakeStyle(take,result.changed()?result.text():original);
+        });
     }
+    private DictationPolish.PreviewJob styleJob, revisionJob;
     private void commitTakeStyle(long take,String result){
         if(take!=token||takeStyleOriginal==null)return;
         if(!takeStyleContextStillValid()){saveTakeStyleDraft(STYLE_FIELD_CHANGED);return;}
@@ -256,7 +707,7 @@ public final class DictationOverlayService extends AccessibilityService {
     private void addTakeStyle(LinearLayout rows,DictationPolish.Mode mode,long take){
         TextView v=new TextView(this);
         v.setText(mode==DictationPolish.Mode.RAW?"Вставить без изменений":DictationPolish.label(mode));
-        v.setTextColor(0xfff4eaff);v.setTextSize(15);v.setGravity(Gravity.CENTER_VERTICAL);
+        glassInk(v);v.setTextSize(15);v.setGravity(Gravity.CENTER_VERTICAL);
         v.setPadding(dp(10),0,dp(10),0);v.setBackgroundResource(android.R.drawable.list_selector_background);
         v.setOnClickListener(x->{if(capture&&!hold)chooseLiveStyle(take,mode);else submitTakeStyle(take,mode);});v.setFocusable(true);
         rows.addView(v,new LinearLayout.LayoutParams(-1,dp(46)));
@@ -265,26 +716,10 @@ public final class DictationOverlayService extends AccessibilityService {
 
     private HeldStyleFanPanel heldStylePanel;
     private final class HeldStyleFanPanel extends FrameLayout {
-        final int centerX,centerY;
-        private final Paint ray=new Paint(Paint.ANTI_ALIAS_FLAG);
-        HeldStyleFanPanel(int x,int y){super(DictationOverlayService.this);centerX=x;centerY=y;setWillNotDraw(false);}
-        @Override protected void onDraw(Canvas canvas){
-            super.onDraw(canvas);
-            ray.setStrokeCap(Paint.Cap.ROUND);
-            for(View cell:heldStyleCells.keySet()){
-                float x=(cell.getLeft()+cell.getRight())*.5f,y=(cell.getTop()+cell.getBottom())*.5f;
-                ray.setColor(cell.isSelected()?0xffefcfff:0xaaac89d1);
-                ray.setStrokeWidth(dp(cell.isSelected()?3:2));
-                float dx=x-centerX,dy=y-centerY;
-                float distance=(float)Math.hypot(dx,dy);
-                if(distance>dp(27)){
-                    float join=dp(27)/distance;
-                    canvas.drawLine(centerX+dx*join,centerY+dy*join,x,y,ray);
-                }
-            }
-            ray.setStyle(Paint.Style.STROKE);ray.setStrokeWidth(dp(2));ray.setColor(0xd8e6caff);
-            canvas.drawCircle(centerX,centerY,dp(27),ray);
-            ray.setStyle(Paint.Style.FILL);
+        final int centerX,centerY,safeBottom;
+        HeldStyleFanPanel(int x,int y,int bottom){
+            super(DictationOverlayService.this);centerX=x;centerY=y;safeBottom=bottom;
+            plainOverlaySurface(this);
         }
     }
     private void showHeldStyles(){
@@ -302,31 +737,50 @@ public final class DictationOverlayService extends AccessibilityService {
         if(DictationPolish.hasCustom(this))modes.add(DictationPolish.Mode.CUSTOM);
         modes.addAll(java.util.List.of(DictationPolish.PLAYFUL));
         java.util.List<HeldStyleFanLayout.Tile> tiles=java.util.List.of();
+        int imeTop=keyboardTop();
+        if(imeTop<=safeTop)return;
+        int aboveIme=Math.min(safeBottom,imeTop-dp(5));
         double best=Double.POSITIVE_INFINITY;
-        for(int w:new int[]{77,68,62,57}){
-            var candidate=HeldStyleFanLayout.place(safeLeft,safeTop,safeRight,safeBottom,
-                    cx,cy,dp(w),dp(w==77?46:42),dp(5),modes.size());
+        for(int w:new int[]{77,68,62,57,52,48}){
+            int faceW=Math.max(46,buttons.scaled(w));
+            int faceH=Math.max(36,buttons.scaled(w>=62?43:38));
+            var candidate=HeldStyleFanLayout.place(safeLeft,safeTop,safeRight,aboveIme,
+                    cx,cy,dp(faceW),dp(faceH),dp(5),modes.size(),takeRememberBounds(),touchBounds(fairyHit));
             if(candidate.size()!=modes.size())continue;
             double radius=0;
             for(var tile:candidate)radius=Math.max(radius,Math.hypot(tile.cx()-cx,tile.cy()-cy));
-            // Prefer the shorter sweep unless it would need disproportionately small labels.
-            double score=radius+dp(77-w)*1.55;
+            double score=radius+dp(77-w)*1.65;
             if(score<best){best=score;tiles=candidate;}
         }
-        // If there is physically no room, the ordinary hold-and-release remains usable.
+        if(tiles.size()!=modes.size()){
+            // Very short keyboards can leave only a narrow strip; pack the
+            // same clouds above the IME rather than covering the keys.
+            tiles=HeldStyleFanLayout.strip(safeLeft,safeTop,safeRight,aboveIme,cx,cy,
+                    dp(Math.max(48,buttons.scaled(57))),dp(Math.max(36,buttons.scaled(40))),dp(5),
+                    modes.size(),touchBounds(takeStylesChip),takeRememberBounds(),touchBounds(fairyHit));
+        }
         if(tiles.size()!=modes.size())return;
-        int l=cx-dp(30),r=cx+dp(30),t=cy-dp(30),b=cy+dp(30);
+        var first=tiles.get(0);
+        int l=first.left(),r=first.right(),t=first.top(),b=first.bottom();
         for(var tile:tiles){l=Math.min(l,tile.left());r=Math.max(r,tile.right());t=Math.min(t,tile.top());b=Math.max(b,tile.bottom());}
-        int left=Math.max(screen.left,l),top=Math.max(screen.top,t);
-        int width=Math.min(screen.right,r)-left,height=Math.min(screen.bottom,b)-top;
-        var panel=new HeldStyleFanPanel(cx-left,cy-top);
+        int left=l,top=t,width=r-l,height=b-t;
+        var panel=new HeldStyleFanPanel(cx-left,cy-top,b);
         for(int i=0;i<tiles.size();i++){
             var tile=tiles.get(i);var mode=modes.get(i);var cell=new TextView(this);
-            cell.setText(mode==DictationPolish.Mode.RAW?"Без изменений":DictationPolish.label(mode));
-            cell.setTextColor(0xfff4eaff);cell.setTextSize(11);cell.setGravity(Gravity.CENTER);
-            cell.setPadding(dp(3),0,dp(3),0);
+            cell.setContentDescription(mode==DictationPolish.Mode.RAW?"Без изменений":DictationPolish.label(mode));
+            cell.setText(switch(mode){
+                case RAW -> "Без правок";
+                case GRAMMAR -> "Грам.";
+                case BIBLICAL -> "Библия";
+                case FRIENDLY -> "Дружески";
+                case CLEAN -> "Без слов-\nпаразитов";
+                default -> DictationPolish.label(mode);
+            });
+            actionInk(cell);cell.setTextSize(Math.min(12f*buttons.scale(),tile.width()/getResources().getDisplayMetrics().density/4.8f));cell.setGravity(Gravity.CENTER);
+            cell.setPadding(dp(4),0,dp(4),0);
             cell.setMaxLines(2);cell.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            cell.setBackground(takeStyleBackground(false));
+            cell.setAlpha(buttons.alpha());plainOverlaySurface(cell);
+            cell.setBackground(fanTileBackground(false));
             var lp=new FrameLayout.LayoutParams(tile.width(),tile.height(),Gravity.LEFT|Gravity.TOP);
             lp.leftMargin=tile.left()-left;lp.topMargin=tile.top()-top;
             panel.addView(cell,lp);heldStyleCells.put(cell,mode);
@@ -351,6 +805,10 @@ public final class DictationOverlayService extends AccessibilityService {
         HeldStyleFanPanel panel=heldStylePanel;heldStylePanel=null;heldStyleCells.clear();
         if(panel!=null)try{wm.removeViewImmediate(panel);}catch(RuntimeException ignored){}
     }
+    private DictationGlass fanTileBackground(boolean selected){
+        return new DictationGlass(getResources().getDisplayMetrics().density,18*buttons.scale(),
+                buttons.tint(nightGlass()),selected,1,1,buttons.matte());
+    }
     private DictationPolish.Mode trackHeldStyle(float x,float y){
         DictationPolish.Mode selected=null;
         int[] physical=new int[2];
@@ -359,7 +817,8 @@ public final class DictationOverlayService extends AccessibilityService {
             v.getLocationOnScreen(physical);
             boolean inside=v.isShown()&&x>=physical[0]&&x<physical[0]+v.getWidth()&&y>=physical[1]&&y<physical[1]+v.getHeight();
             if(v.isSelected()!=inside){
-                v.setSelected(inside);v.setBackground(takeStyleBackground(inside));
+                v.setSelected(inside);
+                v.setBackground(fanTileBackground(inside));
                 if(heldStylePanel!=null)heldStylePanel.invalidate();
             }
             if(inside)selected=row.getValue();
@@ -374,17 +833,18 @@ public final class DictationOverlayService extends AccessibilityService {
     }
     private void chooseLiveStyle(long take,DictationPolish.Mode mode){
         if(take!=token||!capture||hold)return;
-        takeStyleSelected=mode;closeLiveStyleChooser();syncTakeStylesChip();
+        takeTranslation=null;takeStyleSelected=mode;closeLiveStyleChooser();syncTakeStylesChip();
     }
     private void showLiveStyleChooser(){
-        if(!capture||hold||overlay==null||layout==null||takeStylesChip==null)return;
+        if(!DictationKeyboardTools.styles(this)||!capture||hold||overlay==null||layout==null
+                ||(takeStylesChip==null&&takeCategoriesChip==null))return;
         if(takeStylesPopup!=null){closeLiveStyleChooser();return;}
         long take=token;
         LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);
         rows.setPadding(dp(9),dp(6),dp(9),dp(8));
         addRevisionLabel(rows,"Стиль для этой диктовки · микрофон включён");
         TextView preset=new TextView(this);preset.setText("Настройка по умолчанию");
-        preset.setTextColor(0xfff4eaff);preset.setTextSize(15);preset.setGravity(Gravity.CENTER_VERTICAL);
+        glassInk(preset);preset.setTextSize(15);preset.setGravity(Gravity.CENTER_VERTICAL);
         preset.setPadding(dp(10),0,dp(10),0);preset.setBackgroundResource(android.R.drawable.list_selector_background);
         preset.setOnClickListener(v->chooseLiveStyle(take,null));preset.setFocusable(true);
         rows.addView(preset,new LinearLayout.LayoutParams(-1,dp(46)));
@@ -407,6 +867,23 @@ public final class DictationOverlayService extends AccessibilityService {
     private void finalDictation(String original){
         long take=token;
         if(take==0)return;
+        if(takeTranslation!=null&&DictationKeyboardTools.translation(this)&&original!=null&&!original.isBlank()){
+            if(!takeStyleContextStillValid()){takeStyleOriginal=original;saveTakeStyleDraft(STYLE_FIELD_CHANGED);return;}
+            takeStyleOriginal=original;translating=true;takeStyleRunning=true;
+            closeCategoriesPopup();render();
+            translationJob=DictationTranslation.start(this,takeTranslation,original,result->{
+                if(take!=token||takeStyleOriginal==null)return;
+                translationJob=null;translating=false;
+                if(!result.changed())note(switch(result.status()){
+                    case MODEL_MISSING -> "Для перевода скачай модель обработки текста. Вставляю исходный текст.";
+                    case TIMEOUT -> "Перевод не успел. Вставляю исходный текст.";
+                    case INVALID -> "Не удалось проверить перевод. Вставляю исходный текст.";
+                    default -> "Перевод не получился. Вставляю исходный текст.";
+                });
+                commitTakeStyle(take,result.changed()?result.text():original);
+            });
+            return;
+        }
         if(takeStyleSelected!=null){
             if(original==null||original.isBlank()){clearFinished();return;}
             takeStyleOriginal=original;submitTakeStyle(take,takeStyleSelected);return;
@@ -416,12 +893,14 @@ public final class DictationOverlayService extends AccessibilityService {
             completeTranscript(original,false,null);return;
         }
         finalizing=true;capture=false;DictationMicService.stopFor(take);
-        if(!DictationPolish.start(this,polishMode,original,result->{
-            if(token==take)completeTranscript(result,false,null);
-        })){
-            if(DictationPolish.exceedsLimit(this,polishMode,original))note(DictationPolish.lengthWarning(this,polishMode));
-            completeTranscript(original,false,null);
-        }else render();
+        render();
+        styleJob=DictationPolish.start(this,polishMode,original,false,result->{
+            if(token!=take)return;
+            styleJob=null;
+            if(result.state()!=DictationPolish.PreviewState.DONE&&result.state()!=DictationPolish.PreviewState.ORIGINAL)
+                note(DictationPolish.warning(this,polishMode,result.state(),false));
+            completeTranscript(result.changed()?result.text():original,false,null);
+        });
     }
     private final ArrayDeque<String> pending=new ArrayDeque<>();
     private Write write;
@@ -586,9 +1065,9 @@ public final class DictationOverlayService extends AccessibilityService {
         PowerManager power=getSystemService(PowerManager.class);
         return key!=null&&power!=null&&power.isInteractive()&&!key.isKeyguardLocked()&&!key.isDeviceLocked();
     }
-    private void loadStyle(){style=DictationAppearance.load(this);recordingGain=DictationAppearance.recordingGrowth(this);side=style.side();drift=-dp(style.riseDp());}
+    private void loadStyle(){style=DictationAppearance.load(this);buttons=KeyboardButtonAppearance.load(this);recordingGain=DictationAppearance.recordingGrowth(this);side=style.side();drift=-dp(style.riseDp());}
     private int gained(int size){return DictationAppearance.grow(size,capture&&!finalizing?recordingGain:0);}
-    private int bubbleHeight(){return gained(style.hitSizeDp())+4;}
+    private int bubbleHeight(){return Math.max(gained(style.hitSizeDp()),Math.max(48,buttons.scaled(48)))+4;}
     private int anchor(int top){return top-dp(bubbleHeight()+3);}
     private int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
     /** Read actual IME windows, never infer a keyboard from the app viewport shrinking. */
@@ -847,11 +1326,16 @@ public final class DictationOverlayService extends AccessibilityService {
     private String revisionOriginal;
     private long revisionUntil;
     private boolean revisionFailed,revisionBusy,revisionMenu,revisionApplied;
-    private TextView revisionButton,revisionGrammar,revisionBusiness,revisionUndo;
+    private TextView revisionButton,revisionGrammar,revisionBusiness,revisionUndo,revisionRemember;
+    private boolean quickSaveBusy;
+    private String quickSavedText,quickRequestId,quickRequestText;
+    private String markedFinalNote;
 
     private void discardRevision(){
+        if(revisionJob!=null){revisionJob.cancel();revisionJob=null;}
         closeRevisionStyles();
         revisionStart=-1;revisionEnd=null;revisionOriginal=null;revisionUntil=0;
+        quickSavedText=null;quickRequestId=null;quickRequestText=null;
         revisionMenu=revisionBusy=revisionApplied=false;
         ui.removeCallbacks(revisionExpiry);
     }
@@ -878,12 +1362,50 @@ public final class DictationOverlayService extends AccessibilityService {
     }
     private TextView revisionControl(String glyph,String title,View.OnClickListener call){
         TextView v=new TextView(this);v.setText(glyph);v.setTextSize(glyph.length()>2?13:17);v.setGravity(Gravity.CENTER);
-        v.setTextColor(0xfff4eaff);v.setContentDescription(title);v.setOnClickListener(call);
+        glassInk(v);plainOverlaySurface(v);v.setContentDescription(title);v.setOnClickListener(call);
         overlay.addView(v,new LinearLayout.LayoutParams(dp(glyph.length()>2?76:42),dp(44)));
         return v;
     }
+    private void quickRemember(){
+        if(!DictationKeyboardTools.remember(this)||!revisionAvailable()||revisionBusy||quickSaveBusy)return;
+        Field anchor=revisionEnd;
+        Field active=keyboardTop()>=0&&!keyboard.composing()?field():null;
+        if(!unlocked()||!anchor.sameContents(active)){
+            discardRevision();render();note("Поле изменилось. Ничего не сохранено.");return;
+        }
+        String text=anchor.text.substring(revisionStart,anchor.first).strip();
+        saveQuickNote(text,anchor);
+    }
+    private void saveQuickNote(String text,Field anchor){
+        if(text.isEmpty())return;
+        if(text.equals(quickSavedText)){note("Эта диктовка уже сохранена в Память Тени.");return;}
+        if(!text.equals(quickRequestText)){
+            quickRequestText=text;
+            quickRequestId=System.currentTimeMillis()+"-"+java.util.UUID.randomUUID().toString().replace("-","");
+        }
+        String request=quickRequestId;
+        quickSaveBusy=true;
+        closeRevisionStyles();revisionMenu=false;render();
+        new Thread(()->{
+            var result=QuickNoteBridge.save(this,text,request);
+            ui.post(()->{
+                quickSaveBusy=false;
+                if(revisionEnd==anchor&&result==QuickNoteBridge.Result.SAVED)quickSavedText=text;
+                render();
+                String retained=anchor==null?" Проверь «Не вставленный текст».":" Текст остался в поле.";
+                note(switch(result){
+                    case SAVED -> "Сохранено в Память Тени.";
+                    case UPDATE_NOTEBOOK -> "Установи или обнови Память Тени."+retained;
+                    case UNTRUSTED -> "Не удалось подтвердить Память Тени."+retained;
+                    case TOO_LONG -> "Заметка длиннее 4000 символов. В Блокнот не отправлена."+retained;
+                    case STOPPED -> "Блокнот остановлен. Сначала открой Память Тени."+retained;
+                    case FAILED -> "Блокнот не подтвердил сохранение."+retained;
+                });
+            });
+        },"FairyQuickNote").start();
+    }
     private void rewriteRevision(DictationPolish.Mode mode){
-        if(!revisionAvailable()||revisionBusy)return;
+        if(!DictationKeyboardTools.styles(this)||!revisionAvailable()||revisionBusy)return;
         Field anchor=revisionEnd;
         if(keyboardTop()<0||keyboard.composing()||!anchor.sameContents(field())){
             discardRevision();render();note("\u041f\u043e\u043b\u0435 \u0438\u043b\u0438 \u0442\u0435\u043a\u0441\u0442 \u0438\u0437\u043c\u0435\u043d\u0438\u043b\u0438\u0441\u044c. \u041d\u0438\u0447\u0435\u0433\u043e \u043d\u0435 \u0437\u0430\u043c\u0435\u043d\u0435\u043d\u043e.");return;
@@ -898,22 +1420,17 @@ public final class DictationOverlayService extends AccessibilityService {
         int offset=inserted.indexOf(clean);
         String leading=inserted.substring(0,offset),trailing=inserted.substring(offset+clean.length());
         revisionBusy=true;revisionMenu=false;render();
-        if(!DictationPolish.start(this,mode,revisionOriginal.strip(),result->{
+        revisionJob=DictationPolish.start(this,mode,revisionOriginal.strip(),true,result->{
+            revisionJob=null;
             if(anchor!=revisionEnd||!revisionAvailable()||!revisionBusy)return;
-            if(result.strip().equals(clean)||result.strip().equals(revisionOriginal.strip())){
-                revisionBusy=false;render();note("\u041d\u0435\u0442 \u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0451\u043d\u043d\u043e\u0439 \u043f\u0440\u0430\u0432\u043a\u0438. \u0422\u0435\u043a\u0441\u0442 \u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d \u043a\u0430\u043a \u0435\u0441\u0442\u044c.");return;
+            if(!result.changed()||result.text().strip().equals(clean)){
+                revisionBusy=false;render();
+                note(DictationPolish.warning(this,mode,result.changed()?DictationPolish.PreviewState.SAME:result.state(),true));
+                return;
             }
-            applyRevision(anchor,leading+result.strip()+trailing,false);
-        },true)){
-            revisionBusy=false;render();
-            if(DictationPolish.exceedsLimit(this,mode,revisionOriginal.strip()))
-                note(DictationPolish.lengthWarning(this,mode));
-            else if(!DictationPolish.playful(mode)&&!DictationPolish.editorModelInstalled(this))
-                note("Для правки скачай "+DictationPolish.editorModelLabel(this)+" в «Чате».");
-            else if(!DictationPolish.playful(mode)&&!DictationPolish.editorModelHasMemory(this))
-                note("Сейчас не хватает памяти для "+DictationPolish.editorModelLabel(this)+".");
-            else note("Правка сейчас недоступна. Текст оставлен как есть.");
-        }
+            if(result.state()==DictationPolish.PreviewState.LOCAL)note(DictationPolish.warning(this,mode,result.state(),true));
+            applyRevision(anchor,leading+result.text().strip()+trailing,false);
+        });
     }
     private void applyRevision(Field anchor,String replacement,boolean undo){
         Field f=keyboardTop()>=0&&!keyboard.composing()?field():null;
@@ -960,13 +1477,14 @@ public final class DictationOverlayService extends AccessibilityService {
         if(window!=null&&window.isShowing())window.dismiss();
     }
     private void showRevisionStyles(){
-        if(!revisionAvailable()||revisionBusy||overlay==null||layout==null)return;
+        if(!DictationKeyboardTools.styles(this)||!revisionAvailable()||revisionBusy||overlay==null||layout==null)return;
         if(revisionStyles!=null){closeRevisionStyles();return;}
         Field f=field();
         if(!revisionEnd.sameContents(f)){discardRevision();render();return;}
         LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);
         rows.setPadding(dp(9),dp(6),dp(9),dp(8));
         addRevisionLabel(rows,"\u0421\u0442\u0438\u043b\u0438");
+        if(DictationKeyboardTools.remember(this)&&!quickSaveBusy)addRevisionAction(rows,"\u0417\u0430\u043f\u043e\u043c\u043d\u0438\u0442\u044c",v->{closeRevisionStyles();quickRemember();});
         for(var mode:DictationPolish.STYLES)addRevisionStyle(rows,mode);
         if(DictationPolish.hasCustom(this))addRevisionStyle(rows,DictationPolish.Mode.CUSTOM);
         addRevisionLabel(rows,"\u0414\u043b\u044f \u043f\u0440\u0438\u043a\u043e\u043b\u0430");
@@ -974,7 +1492,7 @@ public final class DictationOverlayService extends AccessibilityService {
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(rows);
         int width=Math.min(dp(254),display().width()-dp(20)),height=Math.min(dp(370),Math.max(dp(112),layout.y-dp(33)));
         var popup=new PopupWindow(scroll,width,height,false);
-        GradientDrawable bg=new GradientDrawable();bg.setColor(0xff261b35);bg.setStroke(dp(1),0xff59436d);
+        GradientDrawable bg=takeStyleBackground(false);
         bg.setCornerRadius(dp(18));popup.setBackgroundDrawable(bg);popup.setElevation(dp(8));
         popup.setOutsideTouchable(true);popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
         popup.setOnDismissListener(()->{if(revisionStyles==popup)revisionStyles=null;});
@@ -984,23 +1502,38 @@ public final class DictationOverlayService extends AccessibilityService {
         catch(RuntimeException refused){closeRevisionStyles();note("\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043e\u0442\u043a\u0440\u044b\u0442\u044c \u0441\u0442\u0438\u043b\u0438.");}
     }
     private void addRevisionLabel(LinearLayout rows,String title){
-        TextView v=new TextView(this);v.setText(title);v.setTextColor(0xffcbb2e4);v.setTextSize(12);
+        TextView v=new TextView(this);v.setText(title);v.setTextColor(nightGlass()?0xffcfb6e7:0xff594172);v.setTextSize(12);
         v.setPadding(dp(10),dp(6),0,dp(4));rows.addView(v);
     }
     private void addRevisionStyle(LinearLayout rows,DictationPolish.Mode mode){
-        TextView v=new TextView(this);v.setText(DictationPolish.label(mode));v.setTextColor(0xfff4eaff);v.setTextSize(15);
+        addRevisionAction(rows,DictationPolish.label(mode),t->{closeRevisionStyles();rewriteRevision(mode);});
+    }
+    private void addRevisionAction(LinearLayout rows,String label,View.OnClickListener action){
+        TextView v=new TextView(this);v.setText(label);glassInk(v);v.setTextSize(15);
         v.setGravity(Gravity.CENTER_VERTICAL);v.setPadding(dp(10),0,dp(10),0);
         v.setBackgroundResource(android.R.drawable.list_selector_background);
-        v.setOnClickListener(t->{closeRevisionStyles();rewriteRevision(mode);});v.setFocusable(true);
+        v.setOnClickListener(action);v.setFocusable(true);
         rows.addView(v,new LinearLayout.LayoutParams(-1,dp(42)));
     }
 
     private void show(int top){
         if(overlay==null){
-            overlay=new LinearLayout(this);overlay.setOrientation(LinearLayout.HORIZONTAL);overlay.setGravity(Gravity.CENTER_VERTICAL);
+            overlay=new LinearLayout(this){
+                @Override protected void dispatchDraw(Canvas canvas){
+                    drawRecordingPill(canvas);super.dispatchDraw(canvas);
+                }
+            };
+            overlay.setOrientation(LinearLayout.HORIZONTAL);overlay.setGravity(Gravity.CENTER_VERTICAL);
             overlay.setPadding(dp(3),dp(2),dp(3),dp(2));
-            overlay.addOnLayoutChangeListener((view,l,t,r,b,oldL,oldT,oldR,oldB)->queueThoughtPosition());
-            fairyHit=new FrameLayout(this);fairyHit.setFocusable(true);
+            overlay.addOnLayoutChangeListener((view,l,t,r,b,oldL,oldT,oldR,oldB)->{
+                queueThoughtPosition();
+                if(takeCategoriesChip!=null&&capture&&!hold&&DictationKeyboardTools.collapsed(this))
+                    view.post(()->{
+                        if(overlay==view&&view.isAttachedToWindow()&&capture&&!hold&&takeCategoriesChip!=null
+                                &&DictationKeyboardTools.collapsed(this))syncCategoriesChip(true);
+                    });
+            });
+            fairyHit=new FrameLayout(this);fairyHit.setFocusable(true);plainOverlaySurface(fairyHit);plainOverlaySurface(overlay);
             fairy=new DictationFairyGlyph(this);
             fairyHit.addView(fairy,new FrameLayout.LayoutParams(dp(style.sizeDp()),dp(style.sizeDp()),Gravity.CENTER));
             fairyHit.setOnClickListener(v->{if(token==0)begin(false);else if(capture)finish();});
@@ -1008,16 +1541,20 @@ public final class DictationOverlayService extends AccessibilityService {
             overlay.addView(fairyHit,new LinearLayout.LayoutParams(dp(style.hitSizeDp()),dp(style.hitSizeDp())));
             hint=new RecordingDots(this);overlay.addView(hint,new LinearLayout.LayoutParams(-2,-1));
             takeStyleBusyLabel=new TextView(this);takeStyleBusyLabel.setText("Правлю текст…");
-            takeStyleBusyLabel.setTextColor(0xfff4eaff);takeStyleBusyLabel.setTextSize(13);
+            glassInk(takeStyleBusyLabel);takeStyleBusyLabel.setTextSize(13);
             takeStyleBusyLabel.setGravity(Gravity.CENTER_VERTICAL);takeStyleBusyLabel.setPadding(dp(2),0,dp(4),0);
             takeStyleBusyLabel.setVisibility(View.GONE);
             overlay.addView(takeStyleBusyLabel,new LinearLayout.LayoutParams(-2,-1));
             x=new TextView(this);x.setText("×");x.setTextSize(23);x.setGravity(Gravity.CENTER);
-            x.setTextColor(0xfff4eaff);x.setContentDescription("Отменить диктовку");x.setOnClickListener(v->{if(takeStyleOriginal!=null){saveTakeStyleDraft(STYLE_NOT_INSERTED);return;}abort(true);note("Диктовка остановлена. Уже вставленные части остались в поле.");});
+            glassInk(x);x.setContentDescription("Отменить диктовку");x.setOnClickListener(v->{if(takeStyleOriginal!=null){saveTakeStyleDraft(STYLE_NOT_INSERTED);return;}abort(true);note("Диктовка остановлена. Уже вставленные части остались в поле.");});
             overlay.addView(x,new LinearLayout.LayoutParams(dp(48),dp(48)));
             revisionButton=revisionControl("\u270e","\u041f\u0440\u0430\u0432\u043a\u0430 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0435\u0439 \u0434\u0438\u043a\u0442\u043e\u0432\u043a\u0438",v->{if(revisionAvailable()&&!revisionBusy){revisionMenu=!revisionMenu;render();}});
             revisionGrammar=revisionControl("\u0418\u0441\u043f\u0440\u0430\u0432\u0438\u0442\u044c","\u0418\u0441\u043f\u0440\u0430\u0432\u0438\u0442\u044c \u0433\u0440\u0430\u043c\u043c\u0430\u0442\u0438\u043a\u0443",v->rewriteRevision(DictationPolish.Mode.GRAMMAR));
             revisionBusiness=revisionControl("\u0421\u0442\u0438\u043b\u0438","\u0412\u044b\u0431\u0440\u0430\u0442\u044c \u0441\u0442\u0438\u043b\u044c",v->showRevisionStyles());
+            revisionRemember=new RememberGlyph();plainOverlaySurface(revisionRemember);
+            revisionRemember.setContentDescription("Запомнить в Память Тени");
+            revisionRemember.setOnClickListener(v->quickRemember());
+            overlay.addView(revisionRemember,new LinearLayout.LayoutParams(dp(48),dp(44)));
             revisionUndo=revisionControl("\u21b6","\u041e\u0442\u043c\u0435\u043d\u0438\u0442\u044c \u043f\u0440\u0430\u0432\u043a\u0443",v->rewriteRevision(DictationPolish.Mode.RAW));
             layout=new WindowManager.LayoutParams(-2,dp(bubbleHeight()),WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -1031,46 +1568,104 @@ public final class DictationOverlayService extends AccessibilityService {
             layout.height=dp(bubbleHeight());place(top);
             if(x!=layout.x||y!=layout.y||h!=layout.height||w!=layout.width)relocate();
         }
-        if(takeStylesChip!=null)syncTakeStylesChip();
+        if(takeStylesChip!=null||takeRememberChip!=null||takeCategoriesChip!=null)syncTakeStylesChip();
     }
+    private DictationGlass recordingPill;
+    private final Rect pillForDraw=new Rect();
+    private void drawRecordingPill(Canvas canvas){
+        if(!recordingPillBounds(pillForDraw))return;
+        recordingPill.setBounds(pillForDraw);
+        recordingPill.draw(canvas);
+    }
+    static int matchingCategoryX(int overlayX,Rect pill,int gap,int chipWidth,int inset,boolean fairyRight){
+        return fairyRight?overlayX+pill.left-gap-chipWidth+inset:overlayX+pill.right+gap-inset;
+    }
+    private boolean recordingPillBounds(Rect out){
+        if(recordingPill==null||fairyHit==null||fairy==null||fairy.getWidth()==0)return false;
+        int left=Integer.MAX_VALUE,right=Integer.MIN_VALUE;
+        for(View view:new View[]{hint,x,takeStyleBusyLabel}){
+            if(view!=null && view.getVisibility()==View.VISIBLE && view.getWidth()>0){
+                left=Math.min(left,view.getLeft());right=Math.max(right,view.getRight());
+            }
+        }
+        if(left>=right)return false;
+        // The control pill is distinct from the Fairy and should not paint behind her.
+        if(fairyHit.getLeft()<left)left=Math.max(left,fairyHit.getRight()+dp(2));
+        if(fairyHit.getRight()>right)right=Math.min(right,fairyHit.getLeft()-dp(2));
+        if(right<=left)return false;
+        int free=Math.max(0,right-left-dp(28));
+        // The hopping dots need more breathing room than the 48 dp cancel key.
+        int roomy=Math.min(dp(1),free/2),tight=Math.min(dp(8),free/2);
+        int bodyH=Math.min(dp(buttons.scaled(34)),overlay.getHeight());
+        int top=(overlay.getHeight()-bodyH)/2;
+        out.set(left+(side>0?tight:roomy),top,right-(side>0?roomy:tight),top+bodyH);
+        return !out.isEmpty();
+    }
+    private boolean lastGlassCapture;
+    private KeyboardButtonAppearance.Settings lastGlassStyle;
     private void render(){
         if(overlay==null)return;
         boolean busy=token!=0;
         boolean controls=busy&&!(hold&&down);
         orderControls(overlay,fairyHit,hint,x,side>0);
         if(revisionButton!=null){
-            boolean edit=revisionAvailable(), menu=edit&&revisionMenu&&!revisionBusy;
+            boolean edit=revisionAvailable(), styleTools=DictationKeyboardTools.styles(this);
+            boolean menu=edit&&styleTools&&revisionMenu&&!revisionBusy;
+            if(!styleTools){revisionMenu=false;closeRevisionStyles();}
             overlay.bringChildToFront(revisionButton);overlay.bringChildToFront(revisionGrammar);
-            overlay.bringChildToFront(revisionBusiness);overlay.bringChildToFront(revisionUndo);
+            overlay.bringChildToFront(revisionBusiness);overlay.bringChildToFront(revisionRemember);overlay.bringChildToFront(revisionUndo);
             revisionButton.setText(revisionBusy?"\u041f\u0440\u0430\u0432\u043b\u044e\u2026":"\u270e");
-            revisionButton.setTextSize(revisionBusy?13:17);
+            revisionButton.setTextSize(buttons.scale()*(revisionBusy?13:17));
             var revisedParams=revisionButton.getLayoutParams();
-            int progressWidth=dp(revisionBusy?70:42);
+            int progressWidth=layoutButton(revisionBusy?70:42);
             if(revisedParams.width!=progressWidth){revisedParams.width=progressWidth;revisionButton.setLayoutParams(revisedParams);}
             revisionButton.setContentDescription(revisionBusy?"\u0418\u0434\u0451\u0442 \u043f\u0440\u0430\u0432\u043a\u0430 \u0442\u0435\u043a\u0441\u0442\u0430":"\u041f\u0440\u0430\u0432\u043a\u0430 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0435\u0439 \u0434\u0438\u043a\u0442\u043e\u0432\u043a\u0438");
-            revisionButton.setVisibility(edit?View.VISIBLE:View.GONE);
+            revisionButton.setVisibility(edit&&styleTools?View.VISIBLE:View.GONE);
             revisionGrammar.setVisibility(menu?View.VISIBLE:View.GONE);
             revisionBusiness.setVisibility(menu?View.VISIBLE:View.GONE);
+            revisionRemember.setVisibility(DictationKeyboardTools.remember(this)&&(menu||edit&&!styleTools)&&!quickSaveBusy&&!revisionBusy?View.VISIBLE:View.GONE);
             revisionUndo.setVisibility(menu&&revisionApplied?View.VISIBLE:View.GONE);
         }
         x.setVisibility(controls?View.VISIBLE:View.GONE);
+        takeStyleBusyLabel.setText(translating?"Перевожу…":"Правлю текст…");
         takeStyleBusyLabel.setVisibility(takeStyleRunning?View.VISIBLE:View.GONE);
         if(takeStyleRunning){overlay.bringChildToFront(takeStyleBusyLabel);overlay.bringChildToFront(side>0?fairyHit:x);}
         hint.setVisibility((controls||revisionBusy)?View.VISIBLE:View.GONE);
-        hint.active((capture&&!finalizing)||revisionBusy||takeStyleRunning);if(revisionBusy)hint.setContentDescription("\u041b\u043e\u043a\u0430\u043b\u044c\u043d\u0430\u044f \u043c\u043e\u0434\u0435\u043b\u044c \u043f\u0440\u0430\u0432\u0438\u0442 \u0442\u0435\u043a\u0441\u0442");hint.setContentDescription(waiting?"Подготовка":capture?"Идёт запись":"Обработка диктовки");
+        hint.active(controls||revisionBusy||takeStyleRunning);
+        hint.setContentDescription(translating?"Перевожу текст":revisionBusy||takeStyleRunning?"Правлю текст":
+                waiting?"Подготовка":capture&&!finalizing?"Идёт запись":"Обработка диктовки");
         fairy.listening(capture&&!finalizing);
         fairyHit.setContentDescription(busy?(capture?"Завершить и вставить текст":"Диктовка обрабатывается"):displayOnly?"В этом поле нет безопасной вставки":
                 "Диктовка текста: коснись или удерживай");
-        overlay.setAlpha(style.alpha());fairy.style(style,DictationAppearance.skin(this));
+        fairyHit.setAlpha(style.alpha());fairy.style(style,DictationAppearance.skin(this));
+        hint.buttonStyle(buttons.scale(),controls||takeStyleRunning?lightButtonInk():nightGlass());
+        actionInk(x);actionInk(takeStyleBusyLabel);
+        x.setTextSize(23*buttons.scale());takeStyleBusyLabel.setTextSize(13*buttons.scale());
+        for(View v:new View[]{hint,x,takeStyleBusyLabel,revisionButton,revisionGrammar,revisionBusiness,revisionRemember,revisionUndo})
+            v.setAlpha(buttons.alpha());
+        sizeAction(x,48);sizeAction(revisionGrammar,76);sizeAction(revisionBusiness,76);
+        sizeAction(revisionRemember,48);sizeAction(revisionUndo,42);
+        revisionGrammar.setTextSize(13*buttons.scale());revisionBusiness.setTextSize(13*buttons.scale());
+        revisionUndo.setTextSize(17*buttons.scale());
         int face=dp(gained(style.sizeDp())),hit=dp(gained(style.hitSizeDp()));
         FrameLayout.LayoutParams art=(FrameLayout.LayoutParams)fairy.getLayoutParams();
         if(art.width!=face||art.height!=face){art.width=face;art.height=face;fairy.setLayoutParams(art);}
         LinearLayout.LayoutParams touch=(LinearLayout.LayoutParams)fairyHit.getLayoutParams();
         if(touch.width!=hit||touch.height!=hit){touch.width=hit;touch.height=hit;fairyHit.setLayoutParams(touch);}
-        if(!controls&&!revisionAvailable()){overlay.setBackground(null);relayoutControls();syncTakeStylesChip();return;}
-        GradientDrawable bg=new GradientDrawable();
-        bg.setColor(style.brighten(style.tint(capture?0xed50295a:0xeb24182f)));
-        bg.setCornerRadius(dp(25));overlay.setBackground(bg);relayoutControls();syncTakeStylesChip();
+        // Only the live status/cancel controls get glass. After insertion the
+        // Fairy and revision pencil are separate foreground glyphs, with no rim.
+        if(overlay.getBackground()!=null)overlay.setBackground(null);
+        if(controls||takeStyleRunning){
+            if(recordingPill==null||capture!=lastGlassCapture||!buttons.equals(lastGlassStyle))
+                recordingPill=buttons.pill(getResources().getDisplayMetrics().density,nightGlass());
+            recordingPill.setAlpha(Math.round(255*buttons.alpha()));
+        }else recordingPill=null;
+        lastGlassCapture=capture;lastGlassStyle=buttons;overlay.invalidate();
+        relayoutControls();syncTakeStylesChip();
+    }
+    private void sizeAction(View v,int width){
+        var lp=v.getLayoutParams();int w=layoutButton(width),h=layoutButton(48);
+        if(lp.width!=w||lp.height!=h){lp.width=w;lp.height=h;v.setLayoutParams(lp);}
     }
     private Rect display(){return wm.getCurrentWindowMetrics().getBounds();}
     // Physical screen edges must not depend on locale direction or supportsRtl.
@@ -1090,7 +1685,7 @@ public final class DictationOverlayService extends AccessibilityService {
     private int width(){
         int screen=display().width();
         int available=Math.max(1,screen-edgeInset(screen));
-        int fixed=dp(gained(style.hitSizeDp()))+dp(48)+overlay.getPaddingLeft()+overlay.getPaddingRight();
+        int fixed=dp(gained(style.hitSizeDp()))+layoutButton(48)+overlay.getPaddingLeft()+overlay.getPaddingRight();
         hint.setMaxWidth(dotSpace(available,fixed));
         overlay.measure(View.MeasureSpec.makeMeasureSpec(available,View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(dp(bubbleHeight()),View.MeasureSpec.EXACTLY));
@@ -1140,6 +1735,8 @@ public final class DictationOverlayService extends AccessibilityService {
                 float dx=e.getRawX()-downX,dy=e.getRawY()-downY;
                 if(beganOnDown&&hold&&capture){
                     if(heldStylePanel==null&&releasedOnTakeStyles(e.getRawX(),e.getRawY()))showHeldStyles();
+                    boolean remembering=releasedOnTakeRemember(e.getRawX(),e.getRawY());
+                    updateTakeRememberLabel(remembering);
                     if(heldStylePanel!=null)trackHeldStyle(e.getRawX(),e.getRawY());
                     return true;
                 }
@@ -1153,7 +1750,8 @@ public final class DictationOverlayService extends AccessibilityService {
                 return true;
             case MotionEvent.ACTION_UP:
                 if(!down)return true;
-                DictationPolish.Mode heldStyle=beganOnDown&&hold&&capture?trackHeldStyle(e.getRawX(),e.getRawY()):null;
+                boolean heldRemember=beganOnDown&&hold&&capture&&releasedOnTakeRemember(e.getRawX(),e.getRawY());
+                DictationPolish.Mode heldStyle=beganOnDown&&hold&&capture&&!heldRemember?trackHeldStyle(e.getRawX(),e.getRawY()):null;
                 down=false;v.setPressed(false);ui.removeCallbacks(longPress);
                 if(dragging){
                     dragging=false;
@@ -1167,7 +1765,7 @@ public final class DictationOverlayService extends AccessibilityService {
                         loadStyle();
                     }
                     render();update();
-                }else if(beganOnDown){released=true;if(capture){takeStyleSelected=heldStyle;finish();}}
+                }else if(beganOnDown){released=true;if(capture){rememberCurrentTake=heldRemember;takeStyleSelected=heldStyle;finish();}}
                 else v.performClick();
                 return true;
             case MotionEvent.ACTION_CANCEL:
@@ -1380,8 +1978,10 @@ public final class DictationOverlayService extends AccessibilityService {
             var stopPolicy=DictationStopSettings.load(prefs);
             expert=DictationExpertSettings.load(this);
             lastTake.reset();keepTake=DictationFeedback.keepLast(prefs);
-            polishMode=DictationPolish.mode(this);
-            bufferedDelivery=polishMode!=DictationPolish.Mode.RAW||deferredEditor!=null||DictationDelivery.buffered(!hold,DictationStopSettings.loadBatch(prefs));
+            polishMode=DictationKeyboardTools.styles(this)?DictationPolish.mode(this):DictationPolish.Mode.RAW;
+            bufferedDelivery=polishMode!=DictationPolish.Mode.RAW||deferredEditor!=null
+                    ||!hold&&DictationKeyboardTools.translation(this)
+                    ||DictationDelivery.buffered(!hold,DictationStopSettings.loadBatch(prefs));
             if(hold||bufferedDelivery)captureTakeStyleTarget();
             waiting=false;capture=true;captureDeadline=SystemClock.elapsedRealtime()+180000;
             if(!session.start(model,!hold,stopPolicy,bufferedDelivery)){note("Микрофон или модель недоступны.");abort(true);return;}
@@ -1409,7 +2009,7 @@ public final class DictationOverlayService extends AccessibilityService {
         if(waiting){abort(true);return;}
         if(!capture||session==null)return;
         closeLiveStyleChooser();capture=false;finalizing=true;
-        if(forRecovery)session.finishForRecovery();else session.finish();
+        if(forRecovery){rememberCurrentTake=false;session.finishForRecovery();}else session.finish();
         render();
     }
     private void noticeReceiptRemainder(){
@@ -1446,6 +2046,7 @@ public final class DictationOverlayService extends AccessibilityService {
     }
     private void flushRecovery(){while(!pending.isEmpty())saveRecovery(pending.removeFirst());}
     private void abort(boolean discard){
+        if(styleJob!=null){styleJob.cancel();styleJob=null;}
         resetTakeStyles();
         discardRevision();
         long id=token;token=0;waiting=capture=finalizing=blocked=hold=released=bufferedDelivery=false;
@@ -1456,12 +2057,22 @@ public final class DictationOverlayService extends AccessibilityService {
         DictationMicService.stopFor(id);render();
     }
     private void clearFinished(){
+        if(styleJob!=null){styleJob.cancel();styleJob=null;}
+        boolean remember=rememberCurrentTake&&DictationKeyboardTools.remember(this);
+        String marked=markedFinalNote;
         resetTakeStyles();
         if(blocked)discardRevision();
         long id=token;token=0;waiting=capture=finalizing=blocked=hold=released=bufferedDelivery=false;
         deferredEditor=null;deferredDeliveryInvalid=false;receiptStoppedContinuation=false;
         lastTake.reset();keepTake=false;previous="";target=null;write=null;keyboardTarget=null;keyboardNode=null;keyboardWrite=null;keyboardDrainWaiting=false;pending.clear();
         DictationMicService.stopFor(id);render();
+        if(remember){
+            if(revisionAvailable())quickRemember();
+            else if(marked!=null&&!quickSaveBusy&&unlocked()&&editor().gate!=Gate.PROTECTED)
+                saveQuickNote(marked,null);
+            else if(marked!=null&&!quickSaveBusy)
+                note("Заметка не отправлена: поле стало недоступно.");
+        }
     }
     private void acceptInterim(String transcript){
         if(!bufferedDelivery)accept(transcript);
@@ -1480,6 +2091,12 @@ public final class DictationOverlayService extends AccessibilityService {
         }
         finalizing=true; // The last delivery may fail synchronously; keep this take until its result is recorded.
         boolean whole=!draft&&!permissionLost&&(bufferedDelivery||hold);
+        if(!draft&&!permissionLost&&rememberCurrentTake&&DictationKeyboardTools.remember(this)
+                &&text!=null&&!text.isBlank()&&unlocked()){
+            Editor current=editor();
+            if(!current.internal&&(current.gate==Gate.READY||current.gate==Gate.KEYBOARD_READY))
+                markedFinalNote=expert.finish(DictationDictionaryStore.apply(this,text.strip()),whole).strip();
+        }
         boolean valid=accept(text,whole);
         if(!draft&&!permissionLost&&keepTake&&unlocked()&&DictationFeedback.keepLast(prefs)){
             // If the recognizer revised an already written prefix, do not touch the editor.

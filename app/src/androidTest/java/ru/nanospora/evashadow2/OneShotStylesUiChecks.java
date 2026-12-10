@@ -50,7 +50,7 @@ final class OneShotStylesUiChecks {
   SystemClock.sleep(330);
  }
  private static View row(View v,String name){
-  if(v instanceof TextView text&&name.contentEquals(text.getText()))return text;
+  if(v instanceof TextView text&&(name.contentEquals(text.getText())||name.equals(text.getContentDescription())))return text;
   if(v instanceof android.view.ViewGroup group)
    for(int i=0;i<group.getChildCount();i++){View x=row(group.getChildAt(i),name);if(x!=null)return x;}
   return null;
@@ -172,6 +172,7 @@ final class OneShotStylesUiChecks {
    int both=android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
    if((lp.flags&both)!=both)throw new AssertionError("Held overlay may steal touch or focus");
    verifyFanCenter(in,(View)get(service,"takeStylesChip"),panel);
+   verifyFanMaterial(in,service,(android.widget.FrameLayout)panel);
    var mode=side==1?DictationPolish.Mode.STONE:DictationPolish.Mode.RAW;
    View cell=row(panel,side==1?DictationPolish.label(mode):"Без изменений");
    int[] choice=center(in,cell);touch(ui,down,MotionEvent.ACTION_MOVE,choice);SystemClock.sleep(160);
@@ -227,7 +228,7 @@ final class OneShotStylesUiChecks {
    android.util.Log.i("EvaOneShotQA","Actual style cancel retained original only in recovery");
    return;
   }
-  for(int i=0;i<165&&(Long)get(service,"token")!=0;i++)SystemClock.sleep(125);
+  for(int i=0;i<350&&(Long)get(service,"token")!=0;i++)SystemClock.sleep(125);
   if((Long)get(service,"token")!=0||(Boolean)get(service,"takeStyleRunning"))
    throw new AssertionError("Qwen reply/timeout leaked the recording token");
   String after=shell(ui,"run-as "+EDITOR+" cat shared_prefs/synthetic_field.xml");
@@ -269,6 +270,485 @@ final class OneShotStylesUiChecks {
   if(!visible[0])throw new AssertionError("No visible standalone editor/IME/Fairy");
   return service;
  }
+ // Real service, focused Android editor and committed writes; inject only the ASR transcript.
+ static void runQuickNote(Instrumentation in,String mode)throws Exception {
+  var c=in.getTargetContext();
+  if(!c.getPackageName().endsWith(".qa"))throw new AssertionError("Isolated QA only");
+  var ui=in.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+  Object service=focusedFixture(in,ui);
+  String expected="Синтетическая заметка " + System.currentTimeMillis() + ".";
+  long take=88117L;
+  boolean live=mode.equals("quickNoteLive"),held=mode.equals("quickNoteHold");
+  if(live||held)main(in,()->{
+   DictationAppearance.savePosition(c,1,0,4);set(service,"side",1);
+   invoke(service,"loadStyle",NONE);invoke(service,"update",NONE);
+  });
+  shell(ui,"input keyevent KEYCODE_MOVE_END");
+  SystemClock.sleep(450);
+  int[] fairy=held?center(in,(View)get(service,"fairyHit")):null;
+  long down=SystemClock.uptimeMillis();
+  if(held)touch(ui,down,MotionEvent.ACTION_DOWN,fairy);
+  main(in,()->{
+   Object f=invoke(service,"field",NONE);
+   set(service,"target",f);
+   if(!(Boolean)invoke(service,"captureTakeStyleTarget",NONE))throw new AssertionError("No anchored target");
+   set(service,"bufferedDelivery",true);set(service,"token",take);
+   set(service,"capture",true);set(service,"hold",held);
+   if(held)set(service,"beganOnDown",true);
+   if(!held)invoke(service,"chooseLiveStyle",new Class<?>[]{long.class,DictationPolish.Mode.class},take,DictationPolish.Mode.RAW);
+   invoke(service,"render",NONE);
+  });
+  if(live||held){
+   SystemClock.sleep(300);
+   var remember=(View)get(service,"takeRememberChip");
+   var pencilView=(View)get(service,"takeStylesChip");
+   int[] pencil=center(in,pencilView),save=center(in,remember);
+   if(!((TextView)remember).getText().toString().isEmpty()||remember.getContentDescription()==null)
+    throw new AssertionError("Remember must be an accessible icon, not text");
+   var backdrop=(View)get(service,"overlay");
+    float fairyAlpha=DictationAppearance.load(c).alpha();
+    float buttonsAlpha=KeyboardButtonAppearance.load(c).alpha();
+   main(in,()->{
+    assertGlass(pencilView.getBackground());
+    assertGlass(remember.getBackground());
+     assertCompactGlass(pencilView);
+     assertCompactGlass(remember);
+     assertMaterialIndependence();
+    if(live){
+     if(backdrop.getBackground()!=null)throw new AssertionError("Fairy must not share a background with the status pill");
+     assertGlass((android.graphics.drawable.Drawable)get(service,"recordingPill"));
+      var dots=(RecordingDots)get(service,"hint");
+      if(RecordingDots.hop(0,150,true)<.99f||RecordingDots.hop(1,150,true)!=0
+       ||RecordingDots.hop(1,330,true)<.99f||RecordingDots.hop(2,510,true)<.99f
+       ||RecordingDots.hop(0,150,false)!=0)throw new AssertionError("Dots should hop in a progressive wave");
+      var activeField=RecordingDots.class.getDeclaredField("active");
+      activeField.setAccessible(true);
+      if(!activeField.getBoolean(dots))throw new AssertionError("Record dots not active");
+
+    }
+   });
+    if(pencilView.getAlpha()!=buttonsAlpha||remember.getAlpha()!=buttonsAlpha||
+       ((View)get(service,"fairyHit")).getAlpha()!=fairyAlpha||backdrop.getAlpha()!=1f)
+     throw new AssertionError("Fairy and neighboring buttons need independent opacity");
+    if(live&&fairyAlpha==buttonsAlpha)throw new AssertionError("Fixture must set different opacities");
+    if(live&&KeyboardButtonAppearance.load(c).size()!=117)throw new AssertionError("Independent size fixture missing");
+   if(live){
+    if(save[0]>=pencil[0]||Math.abs(save[1]-pencil[1])>Math.round(4*c.getResources().getDisplayMetrics().density))throw new AssertionError("Remember must be to the left of the pencil; pencil="+java.util.Arrays.toString(pencil)+", save="+java.util.Arrays.toString(save));
+    shell(ui,"screencap -p /sdcard/eva-beta30-glass-idle.png");
+    tap(in,ui,remember);
+    SystemClock.sleep(280);
+    shell(ui,"screencap -p /sdcard/eva-beta30-glass-marked.png");
+   }else{
+    if(save[1]<=pencil[1])throw new AssertionError("Remember must be below the pencil when holding");
+    touch(ui,down,MotionEvent.ACTION_MOVE,pencil);
+    SystemClock.sleep(200);
+    if(get(service,"heldStylePanel")==null)throw new AssertionError("Style fan missing");
+    touch(ui,down,MotionEvent.ACTION_MOVE,save);
+    if(!remember.isSelected())throw new AssertionError("Remember did not highlight");
+    touch(ui,down,MotionEvent.ACTION_UP,save);
+   }
+   if(!(Boolean)get(service,"rememberCurrentTake")||get(service,"quickSavedText")!=null)
+    throw new AssertionError("Must arm note without saving during recording");
+  }
+  main(in,()->invoke(service,"finalDictation",new Class<?>[]{String.class},expected));
+  for(int i=0;i<80&&((Long)get(service,"token")!=0||get(service,"revisionEnd")==null);i++)SystemClock.sleep(120);
+  String editorBefore=shell(ui,"run-as "+EDITOR+" cat shared_prefs/synthetic_field.xml");
+  if(!editorBefore.contains(expected))throw new AssertionError("Expected dictation missing");
+   main(in,()->{
+    var row=(View)get(service,"overlay");
+    var pencil=(View)get(service,"revisionButton");
+    if(row==null||pencil==null||pencil.getVisibility()!=View.VISIBLE||row.getBackground()!=null
+     ||pencil.getBackground()!=null||get(service,"recordingPill")!=null)
+      throw new AssertionError("An outer frame survived after insertion or pencil hidden");
+   });
+   if(live)shell(ui,"screencap -p /sdcard/eva-beta34-after-insert.png");
+  if(!live&&!held)main(in,()->{
+   if(!((android.view.View)get(service,"revisionButton")).performClick())throw new AssertionError("Could not open pencil");
+   var save=(android.view.View)get(service,"revisionRemember");
+   if(!save.isShown())throw new AssertionError("Missing quick note action on pencil row");
+   if(!((View)get(service,"revisionBusiness")).performClick())throw new AssertionError("Could not open styles");
+   var popup=(PopupWindow)get(service,"revisionStyles");
+   if(popup==null||!popup.isShowing())throw new AssertionError("Styles popup missing");
+   var rows=(android.widget.LinearLayout)((android.widget.ScrollView)popup.getContentView()).getChildAt(0);
+   var firstAction=(TextView)rows.getChildAt(1);
+   if(!"\u0417\u0430\u043f\u043e\u043c\u043d\u0438\u0442\u044c".contentEquals(firstAction.getText())||!firstAction.performClick())
+    throw new AssertionError("Remember must be the first popup action");
+  });
+  for(int i=0;i<80&&!expected.equals(get(service,"quickSavedText"));i++)SystemClock.sleep(120);
+  if(!expected.equals(get(service,"quickSavedText"))){
+   Object bubble=get(service,"thought");
+   String status=bubble==null?"no bubble":((TextView)bubbleLabel(bubble)).getText().toString();
+   throw new AssertionError("No confirmed quick note; "+status+", busy="+get(service,"quickSaveBusy")
+       +", request issued="+(get(service,"quickRequestId")!=null));
+  }
+  String id=(String)get(service,"quickRequestId");
+  if(QuickNoteBridge.save(c,expected,id)!=QuickNoteBridge.Result.SAVED)
+   throw new AssertionError("Retry did not find the same note");
+  main(in,()->{invoke(service,"quickRemember",NONE);});
+  if(!id.equals(get(service,"quickRequestId")))throw new AssertionError("Repeated action changed identity");
+  String editorAfter=shell(ui,"run-as "+EDITOR+" cat shared_prefs/synthetic_field.xml");
+  if(!editorBefore.equals(editorAfter))throw new AssertionError("Quick note touched editor");
+  String saved=shell(ui,"run-as ru.nanospora.evashadow.notebook.debug cat files/notes/"+id+"/text.txt");
+  if(!saved.strip().equals(expected))throw new AssertionError("Notebook did not receive the exact dictated fragment");
+ }
+ static void markedNoteWithoutEditorReceipt(Instrumentation in)throws Exception{
+  var c=in.getTargetContext();
+  if(!android.os.Build.FINGERPRINT.contains("sdk_gphone")||
+      android.provider.Settings.Global.getInt(c.getContentResolver(),"airplane_mode_on",0)!=1)
+   throw new AssertionError("Dedicated offline emulator only");
+  var ui=in.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+  var prefs=c.getSharedPreferences(DictationOverlayService.PREFS,0);
+  var prev=prefs.getAll();
+  Object service=focusedFixture(in,ui);
+  String sample="Проверочная заметка без подтверждения вставки "+System.currentTimeMillis()+".";
+  var keys=new String[]{DictationKeyboardTools.COLLAPSE,DictationKeyboardTools.REMEMBER_VISIBLE};
+  try{
+   main(in,()->{
+    DictationKeyboardTools.collapseSwitch(c).setChecked(false);
+    DictationKeyboardTools.rememberSwitch(c).setChecked(true);
+    Object f=invoke(service,"field",NONE);set(service,"target",f);
+    if(!(Boolean)invoke(service,"captureTakeStyleTarget",NONE))throw new AssertionError("No anchored editor");
+    set(service,"bufferedDelivery",true);set(service,"token",912014L);
+    set(service,"capture",true);set(service,"hold",false);
+    invoke(service,"chooseLiveStyle",new Class<?>[]{long.class,DictationPolish.Mode.class},912014L,DictationPolish.Mode.RAW);
+    invoke(service,"render",NONE);
+   });
+   SystemClock.sleep(450);
+   tap(in,ui,(View)get(service,"takeRememberChip"));
+   if(!(Boolean)get(service,"rememberCurrentTake"))throw new AssertionError("Remember was not explicitly selected");
+   String before=shell(ui,"run-as "+EDITOR+" cat shared_prefs/synthetic_field.xml");
+   main(in,()->{
+    set(service,"blocked",true);
+    invoke(service,"completeTranscript",new Class<?>[]{String.class,boolean.class,String.class},sample,false,null);
+   });
+   for(int i=0;i<110&&!sample.equals(get(service,"quickSavedText"));i++)SystemClock.sleep(120);
+   if(!sample.equals(get(service,"quickSavedText")))throw new AssertionError("Notebook did not confirm explicitly marked note");
+   if(!before.equals(shell(ui,"run-as "+EDITOR+" cat shared_prefs/synthetic_field.xml")))
+    throw new AssertionError("Rejected editor was changed");
+   String request=(String)get(service,"quickRequestId");
+   if(QuickNoteBridge.save(c,sample,request)!=QuickNoteBridge.Result.SAVED)
+    throw new AssertionError("Idempotent retry lost the note");
+  }finally{
+   var e=prefs.edit();
+   for(String k:keys){if(prev.get(k) instanceof Boolean b)e.putBoolean(k,b);else e.remove(k);}
+   e.commit();
+  }
+ }
+ static void keyboardStylesOff(Instrumentation in)throws Exception{
+  var c=in.getTargetContext();
+  var prefs=c.getSharedPreferences(DictationOverlayService.PREFS,0);
+  var ui=in.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+  Object service=focusedFixture(in,ui);
+  var initialMode=DictationPolish.mode(c);
+  var key=DictationKeyboardTools.STYLES_VISIBLE;
+  boolean has=prefs.contains(key),before=DictationKeyboardTools.styles(c);
+  String sample="Synthetic style toggle " + System.currentTimeMillis() + ".";
+  long take=99117L;
+  try{
+   main(in,()->{
+    var toggle=DictationKeyboardTools.stylesSwitch(c);
+    toggle.setChecked(true);toggle.setChecked(false);
+    if(DictationKeyboardTools.styles(c)||DictationPolish.mode(c)!=initialMode)throw new AssertionError("Control must hide styles but keep saved mode");
+    Object f=invoke(service,"field",NONE);
+    set(service,"target",f);
+    if(!(Boolean)invoke(service,"captureTakeStyleTarget",NONE))throw new AssertionError("No anchored target");
+    set(service,"bufferedDelivery",true);set(service,"token",take);
+    set(service,"capture",true);set(service,"hold",false);
+    invoke(service,"render",NONE);
+   });
+   SystemClock.sleep(300);
+   if(get(service,"takeStylesChip")!=null||get(service,"heldStylePanel")!=null)
+    throw new AssertionError("Style UI still visible while off");
+   var book=(View)get(service,"takeRememberChip");
+   center(in,book);
+   main(in,()->invoke(service,"finalDictation",new Class<?>[]{String.class},sample));
+   for(int i=0;i<80&&((Long)get(service,"token")!=0||get(service,"revisionEnd")==null);i++)SystemClock.sleep(120);
+   String editor=shell(ui,"run-as "+EDITOR+" cat shared_prefs/synthetic_field.xml");
+   if(!editor.contains(sample)||editor.indexOf(sample)!=editor.lastIndexOf(sample))throw new AssertionError("Raw dictation not inserted exactly once");
+   main(in,()->{
+    if(((View)get(service,"revisionButton")).isShown())throw new AssertionError("Pencil still visible after insertion");
+    var item=(View)get(service,"revisionRemember");
+    if(!item.isShown()||!item.performClick())throw new AssertionError("Independent Remember button missing");
+   });
+   for(int i=0;i<80&&!sample.equals(get(service,"quickSavedText"));i++)SystemClock.sleep(120);
+   if(!sample.equals(get(service,"quickSavedText")))throw new AssertionError("Remember while styles are off must save exact text");
+   if(!editor.equals(shell(ui,"run-as "+EDITOR+" cat shared_prefs/synthetic_field.xml")))throw new AssertionError("Remember changed the editor");
+   main(in,()->{
+    var toggle=DictationKeyboardTools.stylesSwitch(c);toggle.setChecked(true);
+    invoke(service,"render",NONE);
+    if(!DictationKeyboardTools.styles(c)||DictationPolish.mode(c)!=initialMode
+        ||!((View)get(service,"revisionButton")).isShown())throw new AssertionError("Did not restore style controls");
+   });
+  }finally{var restore=prefs.edit();if(has)restore.putBoolean(key,before);else restore.remove(key);restore.commit();}
+ }
+ static void factoryChipSpacing(Instrumentation in)throws Exception{
+  var c=in.getTargetContext();
+  var ui=in.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+  Object service=focusedFixture(in,ui);
+  var pref=c.getSharedPreferences(DictationOverlayService.PREFS,0);
+  var old=pref.getAll();
+  try{
+   for(int side:new int[]{1,0}){
+    main(in,()->{try{
+     DictationKeyboardTools.collapseSwitch(c).setChecked(true);
+     DictationKeyboardTools.stylesSwitch(c).setChecked(true);
+     DictationAppearance.savePosition(c,side,-107,10);
+     invoke(service,"loadStyle",NONE);invoke(service,"update",NONE);
+     set(service,"target",invoke(service,"field",NONE));
+     if(!(Boolean)invoke(service,"captureTakeStyleTarget",NONE))throw new AssertionError("Editor missing");
+     set(service,"bufferedDelivery",true);set(service,"token",88132L);
+     set(service,"capture",true);set(service,"hold",false);invoke(service,"render",NONE);
+    }catch(Exception e){throw new AssertionError(e);}});
+    SystemClock.sleep(780);
+    main(in,()->{
+     var pill=new android.graphics.Rect();
+     if(!(Boolean)invoke(service,"recordingPillBounds",new Class<?>[]{android.graphics.Rect.class},pill))
+      throw new AssertionError("Pill not visible");
+     var overlay=(View)get(service,"overlay");var glyph=(View)get(service,"fairy");var chip=(View)get(service,"takeCategoriesChip");
+     if(chip==null||!chip.isShown())throw new AssertionError("Arrow missing");
+     int[] base=new int[2],face=new int[2],arrow=new int[2];
+     overlay.getLocationOnScreen(base);glyph.getLocationOnScreen(face);chip.getLocationOnScreen(arrow);
+     var b=KeyboardButtonAppearance.load(c);float den=c.getResources().getDisplayMetrics().density;
+     float inset=(.9f+(b.hit()-b.visualChip())/2f)*den;
+     float bodyInset=.9f*den;
+     float fairyGap=side>0?face[0]-(base[0]+pill.right-bodyInset):base[0]+pill.left+bodyInset-(face[0]+glyph.getWidth());
+     float chipGap=side>0?base[0]+pill.left+bodyInset-(arrow[0]+chip.getWidth()-inset):arrow[0]+inset-(base[0]+pill.right-bodyInset);
+     if(Math.abs(fairyGap-chipGap)>2.5f||chipGap<0)
+      throw new AssertionError("Side "+side+" fairy gap="+fairyGap+" arrow gap="+chipGap);
+    });
+    tap(in,ui,(View)get(service,"takeCategoriesChip"));SystemClock.sleep(300);
+    if(get(service,"inlineTools")==null)throw new AssertionError("Arrow did not expand tools");
+    main(in,()->invoke(service,"abort",new Class<?>[]{boolean.class},true));
+   }
+  }finally{
+   var e=pref.edit();
+   for(String k:new String[]{DictationKeyboardTools.COLLAPSE,DictationKeyboardTools.STYLES_VISIBLE}){
+    if(old.get(k) instanceof Boolean v)e.putBoolean(k,v);else e.remove(k);
+   }
+   e.commit();
+  }
+ }
+ static void keyboardCategories(Instrumentation in)throws Exception{
+  var c=in.getTargetContext();
+  var prefs=c.getSharedPreferences(DictationOverlayService.PREFS,0);
+  var ui=in.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+  Object service=focusedFixture(in,ui);
+  String[] keys={DictationKeyboardTools.STYLES_VISIBLE,DictationKeyboardTools.TRANSLATION_VISIBLE,DictationKeyboardTools.COLLAPSE,DictationKeyboardTools.REMEMBER_VISIBLE};
+  java.util.Map<String,?> saved=prefs.getAll();
+  long take=99218L;
+  try{
+   main(in,()->{
+    DictationKeyboardTools.stylesSwitch(c).setChecked(true);
+    DictationKeyboardTools.translationSwitch(c).setChecked(true);
+    DictationKeyboardTools.collapseSwitch(c).setChecked(true);
+     DictationKeyboardTools.rememberSwitch(c).setChecked(true);
+    var f=invoke(service,"field",NONE);set(service,"target",f);
+    if(!(Boolean)invoke(service,"captureTakeStyleTarget",NONE))throw new AssertionError("No anchored target");
+    set(service,"bufferedDelivery",true);set(service,"token",take);set(service,"capture",true);set(service,"hold",false);
+    invoke(service,"render",NONE);
+   });
+   if(get(service,"takeStylesChip")!=null||get(service,"takeRememberChip")!=null)throw new AssertionError("Individual tools still visible");
+   SystemClock.sleep(460);
+   View arrow=(View)get(service,"takeCategoriesChip");
+   tap(in,ui,arrow);
+   SystemClock.sleep(250);
+    if(get(service,"takeCategoriesPopup")!=null)throw new AssertionError("Arrow must not open a popup");
+    View expanded=(View)get(service,"inlineTools"), translation=(View)get(service,"inlineTranslation");
+    View remember=(View)get(service,"inlineRemember"), pencil=(View)get(service,"inlineStyle");
+    if(expanded==null||translation==null||remember==null||pencil==null)throw new AssertionError("Inline actions missing row="+(expanded!=null)+" trans="+(translation!=null)
+      +" remember="+(remember!=null)+" pencil="+(pencil!=null)+" expanded="+get(service,"categoriesExpanded")
+      +" collapse="+DictationKeyboardTools.collapsed(c)+" enabled="+DictationKeyboardTools.styles(c)+"/"+
+         DictationKeyboardTools.translation(c)+"/"+DictationKeyboardTools.remember(c)
+      +" token="+get(service,"token")+" capture="+get(service,"capture"));
+    int[] placed=center(in,expanded),origin=center(in,arrow);
+    int y1=center(in,remember)[1],y2=center(in,translation)[1],y3=center(in,pencil)[1];
+    if(y1!=y2||y2!=y3)throw new AssertionError("Inline icons not on the same centerline: "+y1+"/"+y2+"/"+y3);
+    if(placed[0]>=origin[0]&&placed[1]>=origin[1])
+      throw new AssertionError("Right-hand tools must expand left or move above on narrow screens");
+    assertTranslationBadge(in,translation,"","Переводчик диктовки");
+    tap(in,ui,translation);
+    SystemClock.sleep(250);
+    var second=(PopupWindow)get(service,"takeCategoriesPopup");
+    if(second==null||row(second.getContentView(),"Английский → Русский")==null)throw new AssertionError("Directions unavailable");
+    tap(in,ui,row(second.getContentView(),"Русский → Английский"));
+    if(get(service,"takeTranslation")!=DictationTranslation.Direction.RU_TO_EN)throw new AssertionError("Wrong translation direction");
+    assertTranslationBadge(in,(View)get(service,"inlineTranslation"),"EN","Переводчик диктовки: на английский");
+    chooseTranslation(in,ui,service,"inlineTranslation","Английский → русский");
+    assertTranslationBadge(in,(View)get(service,"inlineTranslation"),"RU","Переводчик диктовки: на русский");
+    chooseTranslation(in,ui,service,"inlineTranslation","Не переводить");
+    assertTranslationBadge(in,(View)get(service,"inlineTranslation"),"","Переводчик диктовки");
+    main(in,()->{DictationKeyboardTools.collapseSwitch(c).setChecked(false);invoke(service,"render",NONE);});
+    SystemClock.sleep(350);
+    assertTranslationBadge(in,(View)get(service,"takeCategoriesChip"),"","Переводчик диктовки");
+    chooseTranslation(in,ui,service,"takeCategoriesChip","Английский → русский");
+    assertTranslationBadge(in,(View)get(service,"takeCategoriesChip"),"RU","Переводчик диктовки: на русский");
+    chooseTranslation(in,ui,service,"takeCategoriesChip","Русский → английский");
+    assertTranslationBadge(in,(View)get(service,"takeCategoriesChip"),"EN","Переводчик диктовки: на английский");
+    main(in,()->{DictationKeyboardTools.collapseSwitch(c).setChecked(true);invoke(service,"render",NONE);});
+    SystemClock.sleep(320);
+    arrow=(View)get(service,"takeCategoriesChip");tap(in,ui,arrow);SystemClock.sleep(260);
+    tap(in,ui,(View)get(service,"inlineRemember"));
+    if(!(Boolean)get(service,"rememberCurrentTake")||get(service,"takeTranslation")!=DictationTranslation.Direction.RU_TO_EN)
+     throw new AssertionError("Bookmark and translation should be independently selectable");
+    tap(in,ui,arrow);SystemClock.sleep(280);
+    if(get(service,"inlineTools")!=null||get(service,"takeCategoriesPopup")!=null)
+      throw new AssertionError("Inline row did not close");
+    main(in,()->DictationKeyboardTools.rememberSwitch(c).setChecked(false));
+    tap(in,ui,arrow);SystemClock.sleep(250);
+    if(get(service,"inlineRemember")!=null||(Boolean)get(service,"rememberCurrentTake")||
+       get(service,"inlineStyle")==null||get(service,"inlineTranslation")==null)
+      throw new AssertionError("Remember visibility not independent");
+    main(in,()->DictationKeyboardTools.rememberSwitch(c).setChecked(true));
+    SystemClock.sleep(250);
+    tap(in,ui,(View)get(service,"inlineRemember"));
+   if(!DictationPolish.editorModelInstalled(c)){
+    String source="Проверь 2 принтера к 14:30. Тест " + System.currentTimeMillis() + ".";
+    main(in,()->invoke(service,"finalDictation",new Class<?>[]{String.class},source));
+    for(int i=0;i<80&&((Long)get(service,"token")!=0||get(service,"quickSavedText")==null);i++)SystemClock.sleep(120);
+    String editor=shell(ui,"run-as "+EDITOR+" cat shared_prefs/synthetic_field.xml");
+    if(!editor.contains(source)||editor.indexOf(source)!=editor.lastIndexOf(source))
+     throw new AssertionError("Missing model did not preserve exact editor text");
+    if(!source.equals(get(service,"quickSavedText")))throw new AssertionError("Missing model lost requested backup");
+   }else main(in,()->invoke(service,"abort",new Class<?>[]{boolean.class},true));
+   if(get(service,"takeCategoriesPopup")!=null||get(service,"takeTranslation")!=null||get(service,"inlineTools")!=null)
+    throw new AssertionError("Actions leaked after completion");
+  }finally{
+   var edit=prefs.edit();
+   for(var k:keys){if(saved.get(k) instanceof Boolean b)edit.putBoolean(k,b);else edit.remove(k);}
+   edit.commit();
+  }
+ }
+ private static void assertTranslationBadge(Instrumentation in,View view,String expected,String description)throws Exception{
+  main(in,()->{
+   if(!(view instanceof android.widget.TextView text)||!view.isShown()||
+       !expected.contentEquals(text.getText())||!description.contentEquals(text.getContentDescription()))
+    throw new AssertionError("Unexpected translator badge; expected "+expected+" / "+description);
+   if(expected.isEmpty()){
+    var ink=android.graphics.Bitmap.createBitmap(view.getWidth(),view.getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
+    view.draw(new android.graphics.Canvas(ink));
+    int count=0;
+    for(int y=ink.getHeight()/4;y<3*ink.getHeight()/4;y++)
+     for(int x=ink.getWidth()/4;x<3*ink.getWidth()/4;x++){
+      int color=ink.getPixel(x,y);
+      if(color==text.getCurrentTextColor())count++;
+     }
+    ink.recycle();
+    if(count<12)throw new AssertionError("Idle translator icon did not render");
+   }
+  });
+ }
+ private static void chooseTranslation(Instrumentation in,UiAutomation ui,Object service,String field,String label)throws Exception{
+  SystemClock.sleep(420);
+  View action=null;
+  for(int n=0;n<3&&action==null;n++){
+   var popup=(PopupWindow)get(service,"takeCategoriesPopup");
+   if(popup==null){
+    tap(in,ui,(View)get(service,field));SystemClock.sleep(330);
+    popup=(PopupWindow)get(service,"takeCategoriesPopup");
+   }
+   if(popup!=null&&popup.getContentView() instanceof android.widget.ScrollView scroll
+       &&scroll.getChildAt(0) instanceof android.widget.LinearLayout rows){
+    action=row(popup.getContentView(),label);
+    if(action==null){
+     int index=label.startsWith("Английский")?2:label.startsWith("Русский")?1:3;
+     var item=rows.getChildAt(index);
+     if(item instanceof TextView option&&option.getText()!=null&&option.getText().toString().toLowerCase(java.util.Locale.ROOT).contains(label.toLowerCase(java.util.Locale.ROOT)))
+      action=item;
+     else if(n==2){
+      var list=new java.util.ArrayList<String>();
+      for(int j=0;j<rows.getChildCount();j++)if(rows.getChildAt(j) instanceof TextView v)list.add(v.getText().toString());
+      throw new AssertionError("Expected "+label+"; visible options: "+list);
+     }
+    }
+   }
+   if(action==null)SystemClock.sleep(320);
+  }
+  if(action==null)throw new AssertionError("Missing translation option: "+label+" popup="+(get(service,"takeCategoriesPopup")!=null));
+  tap(in,ui,action);SystemClock.sleep(360);
+ }
+ private static void assertMaterialIndependence(){
+  var clear=new KeyboardButtonAppearance.Settings(100,30,0,100);
+  var matte=new KeyboardButtonAppearance.Settings(100,30,95,100);
+  var shaded=new KeyboardButtonAppearance.Settings(100,95,95,100);
+  var small=new KeyboardButtonAppearance.Settings(100,30,95,75);
+  var big=new KeyboardButtonAppearance.Settings(100,30,95,130);
+  int a=materialCenter(clear),b=materialCenter(matte),d=materialCenter(shaded);
+  if(android.graphics.Color.alpha(b)<=android.graphics.Color.alpha(a)+120
+     ||android.graphics.Color.alpha(d)!=android.graphics.Color.alpha(b)
+     ||android.graphics.Color.red(d)>=android.graphics.Color.red(b)
+     ||small.hit()<48||small.visualChip()>=big.visualChip()||small.alpha()!=big.alpha())
+   throw new AssertionError("Matte, shade, opacity and scale must be independent");
+ }
+ private static int materialCenter(KeyboardButtonAppearance.Settings s){
+  var tile=s.chip(2f,false,false);
+  tile.setBounds(0,0,96,96);
+  var bmp=android.graphics.Bitmap.createBitmap(96,96,android.graphics.Bitmap.Config.ARGB_8888);
+  tile.draw(new android.graphics.Canvas(bmp));
+  int color=bmp.getPixel(48,48);bmp.recycle();return color;
+ }
+ private static void assertCompactGlass(View target){
+  int w=target.getWidth(),h=target.getHeight();
+  float d=target.getResources().getDisplayMetrics().density;
+  if(w<Math.round(47*d)||h<Math.round(47*d))throw new AssertionError("Touch target was made too small");
+  var bmp=android.graphics.Bitmap.createBitmap(w,h,android.graphics.Bitmap.Config.ARGB_8888);
+  target.getBackground().draw(new android.graphics.Canvas(bmp));
+  int outer=android.graphics.Color.alpha(bmp.getPixel(w/2,Math.round(3*d)));
+  int rim=0;
+  for(int y=Math.round(6*d);y<Math.min(h/2,Math.round(13*d));y++)
+   rim=Math.max(rim,android.graphics.Color.alpha(bmp.getPixel(w/2,y)));
+  bmp.recycle();
+  if(outer!=0||rim<80)throw new AssertionError("Glass shape not optically compact: "+outer+"/"+rim);
+ }
+ private static void assertGlass(android.graphics.drawable.Drawable background){
+  if(!(background instanceof DictationGlass))throw new AssertionError("Not the transparent glass material");
+  var fresh=new DictationGlass(2f,24,0xff74429a,false);
+  fresh.setBounds(0,0,96,96);
+  var bitmap=android.graphics.Bitmap.createBitmap(96,96,android.graphics.Bitmap.Config.ARGB_8888);
+  fresh.draw(new android.graphics.Canvas(bitmap));
+  int center=android.graphics.Color.alpha(bitmap.getPixel(48,48)),rim=0;
+  for(int x=2;x<94;x++)for(int y=2;y<11;y++)rim=Math.max(rim,android.graphics.Color.alpha(bitmap.getPixel(x,y)));
+  if(center>45||rim<100)throw new AssertionError("Glass alpha incorrect center="+center+" rim="+rim);
+  bitmap.recycle();
+ }
+ private static Object bubbleLabel(Object bubble)throws ReflectiveOperationException {
+  var label=bubble.getClass().getDeclaredField("label");
+  label.setAccessible(true);
+  return label.get(bubble);
+ }
+ static void runRewriteMatrix(Instrumentation in)throws Exception{
+  var ui=in.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+  Object service=focusedFixture(in,ui);
+  var prefs=in.getTargetContext().getSharedPreferences("shadow_dictation",0);
+  String oldRules=prefs.getString("polishRules",null),oldModel=prefs.getString("polishModel",null);
+  String rules="Замени слово «фотку» на «фотографию». Убери слово «Слушай».";
+  prefs.edit().remove("polishModel").putString("polishRules",rules).commit();
+  try{
+   int seq=0;
+   for(var mode:DictationPolish.Mode.values()){
+    long take=311001L+seq;
+    int distinct=20+seq++;
+    String source=mode==DictationPolish.Mode.GRAMMAR?"я завтра проверю "+distinct+" принтеров а ты их не трогай":
+     "Слушай, Сергей, я завтра проверю "+distinct+" принтеров, а последний пока не трогай. Если один опять зажуёт бумагу, скинь мне фотку.";
+    String expected=mode==DictationPolish.Mode.RAW?source:LocalDictationStyles.apply(source,mode,mode==DictationPolish.Mode.CUSTOM?rules:"");
+    if(mode!=DictationPolish.Mode.RAW&&source.equals(expected))throw new AssertionError("Fixture not expressive "+mode);
+    shell(ui,"input keyevent KEYCODE_MOVE_END");SystemClock.sleep(250);
+    main(in,()->{
+     Object f=invoke(service,"field",NONE);set(service,"target",f);
+     if(!(Boolean)invoke(service,"captureTakeStyleTarget",NONE))throw new AssertionError("No anchored matrix target");
+     set(service,"bufferedDelivery",true);set(service,"token",take);set(service,"capture",true);set(service,"hold",false);
+     invoke(service,"chooseLiveStyle",new Class<?>[]{long.class,DictationPolish.Mode.class},take,mode);
+     invoke(service,"finalDictation",new Class<?>[]{String.class},source);
+    });
+    for(int i=0;i<60&&(Long)get(service,"token")!=0;i++)SystemClock.sleep(130);
+    String after=shell(ui,"run-as "+EDITOR+" cat shared_prefs/synthetic_field.xml");
+    if((Long)get(service,"token")!=0||after.indexOf(expected)<0||after.indexOf(expected)!=after.lastIndexOf(expected)
+      ||(mode!=DictationPolish.Mode.RAW&&after.contains(source))||!after.contains("before")||!after.contains("after"))
+     throw new AssertionError("Incorrect keyboard commit for "+mode+" expected="+expected+" fixture="+after+" failure="+get(service,"lastFailure"));
+    android.util.Log.i("EvaRewrite25QA","Verified exactly one commit via keyboard flow: "+mode);
+   }
+  }finally{prefs.edit().putString("polishRules",oldRules).putString("polishModel",oldModel).commit();}
+ }
+
  static void runWheel(Instrumentation in)throws Exception{
   var ui=in.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
   Object service=focusedFixture(in,ui);
@@ -285,8 +765,8 @@ final class OneShotStylesUiChecks {
   String input="Я проверю принтер.", target="Я проверять принтер.";
   stoneTake(in,ui,service,input,target,20041L);
   android.util.Log.i("EvaStoneQA","Short Stone after actual popup scroll and tap: exactly one transformed insertion.");
-  String longInput="Тест длинной диктовки. "+(input+" ").repeat(31)+"Конец проверки.";
-  String longTarget="Тест длинной диктовки. "+(target+" ").repeat(31)+"Конец проверки.";
+  String longInput="Я проверю принтер 17. ".repeat(32).strip();
+  String longTarget="Я проверять принтер 17. ".repeat(32).strip();
   stoneTake(in,ui,service,longInput,longTarget,20042L);
   android.util.Log.i("EvaStoneQA","Long Stone >540 after actual popup scroll and tap: exactly one transformed insertion.");
  }
@@ -356,7 +836,36 @@ final class OneShotStylesUiChecks {
    throw new AssertionError("Style leaked to next recording");
  }
 
+ private static void verifyFanMaterial(Instrumentation in,Object service,android.widget.FrameLayout panel){
+  main(in,()->{
+   int[] origin=new int[2];panel.getLocationOnScreen(origin);
+   int ime=(Integer)invoke(service,"keyboardTop",NONE);
+   var cfg=KeyboardButtonAppearance.load(in.getTargetContext());
+   for(int j=0;j<panel.getChildCount();j++){
+    View v=panel.getChildAt(j);
+    if(origin[1]+v.getBottom()>ime||!(v.getBackground() instanceof DictationGlass)||v.getAlpha()!=cfg.alpha())
+     throw new AssertionError("Held tile crosses keyboard or ignores button appearance");
+   }
+   var bmp=android.graphics.Bitmap.createBitmap(panel.getWidth(),panel.getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
+   panel.draw(new android.graphics.Canvas(bmp));
+   for(int y=1;y<bmp.getHeight();y+=7)for(int x=1;x<bmp.getWidth();x+=7){
+    boolean covered=false;
+    for(int j=0;j<panel.getChildCount();j++){
+     View v=panel.getChildAt(j);
+     if(x>=v.getLeft()&&x<v.getRight()&&y>=v.getTop()&&y<v.getBottom()){covered=true;break;}
+    }
+    if(!covered&&android.graphics.Color.alpha(bmp.getPixel(x,y))!=0)
+     throw new AssertionError("A line or shared background appeared between held tiles");
+   }
+   bmp.recycle();
+  });
+ }
  private static void fanGeometry(){
+  var packed=HeldStyleFanLayout.strip(6,26,394,140,332,182,57,34,5,10);
+  if(packed.size()!=10||packed.stream().anyMatch(t->t.bottom()>140||t.top()<26))
+   throw new AssertionError("Compact fallback crossed the top of the keyboard");
+  if(!HeldStyleFanLayout.strip(6,26,394,57,332,182,57,34,5,10).isEmpty())
+   throw new AssertionError("Impossible geometry must not leak onto keys");
   for(int[] shape:new int[][]{{6,25,387,740,310,468},{6,25,387,740,83,468},
        {6,44,290,510,243,180},{6,26,314,286,272,95},{6,26,634,356,565,145}}){
    java.util.List<HeldStyleFanLayout.Tile> complete=java.util.List.of();

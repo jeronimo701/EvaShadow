@@ -15,10 +15,9 @@ final class ShadowStyleChecks {
    var finished=new java.util.concurrent.CountDownLatch(1);
    String[] output={null};
    in.runOnMainSync(()->{
-    if(!DictationPolish.start(context,mode,raw,x->{output[0]=x;finished.countDown();},true))
-     throw new AssertionError("Could not start style "+mode);
+    DictationPolish.start(context,mode,raw,true,x->{output[0]=x.text();finished.countDown();});
    });
-   if(!finished.await(22,java.util.concurrent.TimeUnit.SECONDS)||output[0]==null||output[0].isBlank())
+   if(!finished.await(42,java.util.concurrent.TimeUnit.SECONDS)||output[0]==null||output[0].isBlank())
     throw new AssertionError("No safe output from "+mode);
    if(DictationPolish.playful(mode)&&(!output[0].contains("\u0434\u043e\u043a\u0443\u043c\u0435\u043d\u0442")||!output[0].contains("\u0438\u0441\u043f\u0440\u0430\u0432\u0438\u0442\u044c")||raw.equals(output[0])))
     throw new AssertionError("Playful mode changed meaning or did not change form: "+mode);

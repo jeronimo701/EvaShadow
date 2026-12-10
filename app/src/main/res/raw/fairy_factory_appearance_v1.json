@@ -1,0 +1,18 @@
+{
+  "format": "evashadow2.keyboard-appearance",
+  "version": 1,
+  "ink": -3824641,
+  "brightness": 100,
+  "opacity": 56,
+  "sizeDp": 49,
+  "side": 1,
+  "riseDp": -107,
+  "locked": false,
+  "insetDp": 10,
+  "skin": 13,
+  "recordingGrowth": 5,
+  "buttonOpacity": 80,
+  "buttonShade": 60,
+  "buttonMatte": 80,
+  "buttonSize": 95
+}

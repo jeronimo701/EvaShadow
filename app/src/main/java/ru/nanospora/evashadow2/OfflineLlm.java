@@ -65,7 +65,11 @@ final class OfflineLlm implements AutoCloseable {
     }
 
     String rewrite(File model,long ticket,String system,String text) throws IOException {
-        return infer(model,ticket,prompt(List.of(),text,false,system));
+        return rewrite(model,ticket,system,null,text);
+    }
+
+    String rewrite(File model,long ticket,String system,Turn example,String text) throws IOException {
+        return infer(model,ticket,prompt(example==null?List.of():List.of(example),text,false,system));
     }
 
     String answerFromSources(File model,long ticket,String question,String excerpts,boolean liquid,String persona) throws IOException {

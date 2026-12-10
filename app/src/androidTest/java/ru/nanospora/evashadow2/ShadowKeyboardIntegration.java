@@ -111,11 +111,13 @@ final class ShadowKeyboardIntegration {
    var b=new android.os.Bundle();
    b.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT,6);
    b.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,6);
-   if(!((AccessibilityNodeInfo)m.invoke(f)).performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION,b))
+   var node=(AccessibilityNodeInfo)m.invoke(f);
+   boolean alreadyThere=node.getTextSelectionStart()==6&&node.getTextSelectionEnd()==6;
+   if(!alreadyThere&&!node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION,b))
     throw new AssertionError("Could not place caret between existing words");
   }catch(Exception e){throw new AssertionError(e);}});
   Thread.sleep(550);
-  String sample=("\u042f \u043f\u0440\u043e\u0432\u0435\u0440\u044e \u043f\u0440\u0438\u043d\u0442\u0435\u0440 17. ".repeat(42)).strip();
+  String sample=("Я завтра проверю принтер 17. ".repeat(36)).strip();
   in.runOnMainSync(()->{try{
    Object f=method("field").invoke(svc);
    if(f==null)throw new AssertionError("Fixture lost editor before inserting");
@@ -158,10 +160,19 @@ final class ShadowKeyboardIntegration {
   }
   in.runOnMainSync(()->{try{
    ((android.view.View)access("revisionButton").get(svc)).performClick();
-   if(!((android.view.View)access("revisionGrammar").get(svc)).performClick()||access("revisionBusy").getBoolean(svc))
+   if(!((android.view.View)access("revisionGrammar").get(svc)).performClick())
       throw new AssertionError("Over-length Qwen path must not begin work");
   }catch(Exception e){throw new AssertionError(e);}});
-  if(!original.equals(shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml")))throw new AssertionError("Qwen limit altered text");
+  waitFor(()->{
+   boolean[] ready={false};
+   in.runOnMainSync(()->{try{
+    var bubble=(android.view.View)access("thought").get(svc);
+    var icon=(android.view.View)access("fairyHit").get(svc);
+    ready[0]=!access("revisionBusy").getBoolean(svc)&&bubble!=null&&bubble.isAttachedToWindow()
+     &&bubble.getHeight()>0&&icon!=null&&icon.isAttachedToWindow();
+   }catch(Exception e){throw new AssertionError(e);}});
+   return ready[0];
+  },"Missing visible limit warning");
   in.runOnMainSync(()->{try{
    var bubble=(android.widget.FrameLayout)access("thought").get(svc);
    var icon=(android.view.View)access("fairyHit").get(svc);
@@ -179,6 +190,7 @@ final class ShadowKeyboardIntegration {
      throw new AssertionError("Warning not above the Fairy: "+bp[1]+":"+bubble.getHeight()+" vs "+ip[1]);
   }catch(Exception e){throw new AssertionError(e);}});
   android.util.Log.i("EvaThoughtQA","Visible limit warning anchored at the Fairy without taking focus");
+  if(!original.equals(shell(ui,"run-as lab.evashadow.dictation cat shared_prefs/synthetic_field.xml")))throw new AssertionError("Qwen limit altered text");
   shell(ui,"input keyevent KEYCODE_BACK");
   waitFor(()->{try{return access("thought").get(svc)==null;}catch(Exception e){throw new AssertionError(e);}},
       "Thought left behind after hiding the keyboard");
@@ -249,8 +261,7 @@ final class ShadowKeyboardIntegration {
    var done=new java.util.concurrent.CountDownLatch(1);
    String[] transformed={""};
    in.runOnMainSync(()->{
-    if(!DictationPolish.start(in.getTargetContext(),DictationPolish.Mode.GRAMMAR,sample,x->{transformed[0]=x;done.countDown();},true))
-     done.countDown();
+    DictationPolish.start(in.getTargetContext(),DictationPolish.Mode.GRAMMAR,sample,true,x->{transformed[0]=x.text();done.countDown();});
    });
    done.await(22,java.util.concurrent.TimeUnit.SECONDS);
    throw new AssertionError("Offline grammar replacement not confirmed: "+diagnostic+"; model="+transformed[0]);

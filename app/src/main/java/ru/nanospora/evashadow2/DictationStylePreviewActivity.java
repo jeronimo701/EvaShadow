@@ -179,18 +179,14 @@ public final class DictationStylePreviewActivity extends Activity {
         final long started=android.os.SystemClock.elapsedRealtime();
         String modelName=DictationPolish.editorModelLabel(this);
         int waitSeconds=DictationPolish.previewTimeoutSeconds(this);
-        boolean inference=!DictationPolish.exceedsLimit(this,mode,source)&&!DictationPolish.playful(mode)&&mode!=DictationPolish.Mode.RAW&&DictationPolish.previewModelInstalled(this);
-        outcome.setText(inference?modelName+" обрабатывает: "+DictationPolish.label(mode)+"…":"Проверяю стиль: "+DictationPolish.label(mode)+"…");
-        progress.setVisibility(inference?View.VISIBLE:View.GONE);
-        stop.setVisibility(inference?View.VISIBLE:View.GONE);
-        revealResult();
         working=DictationPolish.preview(this,mode,source,preview->{
             if(destroyed||generation!=request)return;
+            boolean inference=working!=null&&working.modelWork();
             working=null;progress.setVisibility(View.GONE);stop.setVisibility(View.GONE);
             String label=preview.state()==DictationPolish.PreviewState.TOO_LONG
                     ?DictationPolish.lengthWarning(this,mode):caption(mode,preview,modelName,waitSeconds);
             if(inference&&switch(preview.state()){
-                case DONE,SAME,FILTERED,TIMEOUT,ERROR->true;default->false;
+                case DONE,LOCAL,SAME,FILTERED,TIMEOUT,ERROR->true;default->false;
             }){
                 double elapsed=(android.os.SystemClock.elapsedRealtime()-started)/1000d;
                 label+=" · "+String.format(java.util.Locale.forLanguageTag("ru"),"%.1f с",elapsed);
@@ -199,19 +195,23 @@ public final class DictationStylePreviewActivity extends Activity {
             result.setText(preview.text());
             revealResult();refreshControls();
         });
-        refreshControls();
+        boolean inference=working.modelWork();
+        outcome.setText(inference?modelName+" обрабатывает: "+DictationPolish.label(mode)+"…":"Проверяю стиль: "+DictationPolish.label(mode)+"…");
+        progress.setVisibility(inference?View.VISIBLE:View.GONE);
+        stop.setVisibility(inference?View.VISIBLE:View.GONE);
+        revealResult();refreshControls();
     }
 
     static String caption(DictationPolish.Mode mode,DictationPolish.PreviewResult preview,String modelName,int waitSeconds){
         String label=DictationPolish.label(mode);
         return switch(preview.state()){
             case ORIGINAL->label+" · исходный текст";
-            case LOCAL->label+" · локальное правило, без Qwen";
-            case DONE->label+" · ответ "+modelName+" получен";
+            case LOCAL->label+" · локальная правка, без Qwen";
+            case DONE->label+" · текст переписан · "+modelName;
             case SAME->label+" · "+modelName+" вернула текст без изменений";
-            case FILTERED->label+" · вариант "+modelName+" не прошёл проверку, показан безопасный вариант";
+            case FILTERED->label+" · вариант "+modelName+" не прошёл проверку, показан исходный текст";
             case TOO_LONG->"Текст длиннее выбранного лимита Qwen. Исходник сохранён.";
-            case MODEL_MISSING->"Для этого стиля нужна "+modelName+". Открой модели чата или смени модель стилей. Шуточные стили доступны и без неё.";
+            case MODEL_MISSING->"Для этого стиля нужна "+modelName+". Открой модели чата или смени модель стилей.";
             case MODEL_UNAVAILABLE->"Модель есть, но движок Qwen недоступен на этом устройстве.";
             case BUSY->"Модель занята другой обработкой. Попробуй через несколько секунд.";
             case MEMORY_LOW->"Телефону не хватает свободной оперативной памяти. Закрой лишние приложения и попробуй снова.";
@@ -237,7 +237,7 @@ public final class DictationStylePreviewActivity extends Activity {
         boolean installed=DictationPolish.previewModelInstalled(this);
         String modelName=DictationPolish.editorModelLabel(this);
         modelHint.setText(installed?modelName+" найдена на телефоне. Обработка без интернета."
-                :modelName+" не найдена. Шуточные стили и оригинал доступны без неё.");
+                :modelName+" не найдена. Для части фраз доступна локальная правка.");
         qwen.setVisibility(installed?View.GONE:View.VISIBLE);
         qwen.setEnabled(working==null&&capture==DictationSession.State.IDLE);
         microphone.setEnabled(working==null&&capture!=DictationSession.State.FINALIZING);

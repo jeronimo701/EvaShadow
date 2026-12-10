@@ -66,6 +66,9 @@ public final class OfflineChatActivity extends Activity {
     private EvaChatAvatar avatar;
     private FrameLayout avatarSlot;
     private TextView assistantTitle;
+    private ShadowDeck deck;
+    private android.animation.ValueAnimator menuMotion;
+    private AppTypography typography;
     private final ShadowTabs.Swipe tabSwipe=new ShadowTabs.Swipe();
     private record Speaker(TextView title,FrameLayout portrait,boolean user){}
     private record ChatBubble(LinearLayout cell,TextView message){}
@@ -101,18 +104,20 @@ public final class OfflineChatActivity extends Activity {
         LinearLayout header=row();
         avatar=new EvaChatAvatar(this,true,EvaChatAvatar.Mood.READY);
         avatarSlot=new FrameLayout(this);
-        header.addView(avatarSlot,new LinearLayout.LayoutParams(dp(68),dp(68)));
+        ShadowDeck.shadeAvatar(this,avatarSlot);
+        header.addView(avatarSlot,new LinearLayout.LayoutParams(dp(48),dp(48)));
         TextView title=assistantTitle=label(ShadowIdentity.assistantName(this),22,FG);
         title.setTypeface(null,Typeface.BOLD);title.setAccessibilityHeading(true);
         title.setPadding(dp(10),0,0,0);title.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(title,new LinearLayout.LayoutParams(0,dp(48),1));
         Button gear=button("⚙",()->ShadowTabs.go(this,false,true));
         gear.setTextSize(20);gear.setContentDescription("Общие настройки");
-        var gearSlot=new LinearLayout.LayoutParams(dp(45),dp(46));gearSlot.rightMargin=dp(8);
+        var gearSlot=new LinearLayout.LayoutParams(dp(48),dp(48));gearSlot.rightMargin=dp(6);
         header.addView(gear,gearSlot);
         settingsMenu=button("⋯",()->setMenuOpen(!menuOpen));
         settingsMenu.setTextSize(24);settingsMenu.setContentDescription("Настройки чата");
         header.addView(settingsMenu,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        ShadowDeck.headerAction(this,gear);ShadowDeck.headerAction(this,settingsMenu);
         if(modelOnly){
             header.removeAllViews();
             var back=button("‹",this::finish);back.setContentDescription("Назад");back.setTextSize(24);
@@ -121,8 +126,7 @@ public final class OfflineChatActivity extends Activity {
             modelTitle.setGravity(Gravity.CENTER_VERTICAL);modelTitle.setAccessibilityHeading(true);
             header.addView(modelTitle,new LinearLayout.LayoutParams(0,dp(48),1));
         }
-        root.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        if(!modelOnly)root.addView(ShadowTabs.bar(this,true),new LinearLayout.LayoutParams(-1,-2));
+        if(modelOnly)root.addView(header,new LinearLayout.LayoutParams(-1,-2));
         refreshIdentity();
         modelPanel=column();modelPanel.setPadding(dp(4),dp(3),dp(4),dp(9));
         TextView modelHeading=label("Модель и диалог",14,HINT);modelHeading.setPadding(dp(3),0,0,dp(2));modelPanel.addView(modelHeading);
@@ -169,7 +173,7 @@ public final class OfflineChatActivity extends Activity {
         bubble("Тень Евы","Привет! Разговор и документы остаются на телефоне. Я использую интернет только для прогноза и явных команд поиска.",false);
 
         LinearLayout compose=row();
-        compose.setBackground(EvaGlass.liquid(this,24,false));
+        compose.setBackground(EvaGlass.liquid(this,28,false));
         compose.setPadding(dp(4),dp(4),dp(4),dp(4));
         draft=new EditText(this);draft.setTextColor(FG);draft.setHintTextColor(HINT);
         draft.setTextSize(16);draft.setHint("Напиши вопрос");draft.setMinHeight(dp(48));
@@ -191,11 +195,16 @@ public final class OfflineChatActivity extends Activity {
         compose.addView(mic,micLayout);
         send=button("Ответить",this::send);
         stop=button("Стоп",this::stop);
+        send.setBackground(EvaGlass.tile(this,24,false));
+        stop.setBackground(EvaGlass.tile(this,24,false));
         compose.addView(send,new LinearLayout.LayoutParams(-2,dp(48)));
         compose.addView(stop,new LinearLayout.LayoutParams(-2,dp(48)));
         dock.addView(compose,new LinearLayout.LayoutParams(-1,-2));
         root.setFocusableInTouchMode(true);
-        setContentView(root);
+        if(modelOnly)setContentView(root);
+        else{deck=new ShadowDeck(this,true,header,root,()->ShadowTabs.go(this,false,false));setContentView(deck);}
+        typography=new AppTypography(modelOnly?root:deck);
+        if(state==null)receiveDeckMotion(getIntent());
         root.requestFocus();
         if(modelOnly){conversation.setVisibility(View.GONE);setMenuOpen(true);}
         refresh();
@@ -276,8 +285,18 @@ public final class OfflineChatActivity extends Activity {
                 ?"Микрофон разрешён. Нажми его, чтобы начать диктовку.":"Микрофон не разрешён. Вопрос можно набрать.");
     }
 
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        receiveDeckMotion(intent);
+    }
+    private void receiveDeckMotion(Intent intent){
+        if(deck==null)return;
+        if(intent.getBooleanExtra(ShadowTabs.FROM_SETTINGS,false))deck.enterScene(false);
+        else if(intent.getBooleanExtra(ShadowTabs.TAB_MOTION,false))deck.enterTab();
+    }
+
     @Override protected void onResume(){
-        super.onResume();refreshIdentity();if(webSearch!=null)webSearch.resumed();
+        super.onResume();if(deck!=null)deck.resumeMotion();if(typography!=null)typography.refresh();refreshIdentity();if(webSearch!=null)webSearch.resumed();
         if(running==0&&!dictating&&status!=null){
             try {
                 String saved=getPreferences(MODE_PRIVATE).getString("modelName",null);
@@ -292,6 +311,8 @@ public final class OfflineChatActivity extends Activity {
     }
 
     @Override protected void onPause(){
+        if(deck!=null)deck.pauseMotion();
+        if(menuMotion!=null){menuMotion.removeAllListeners();menuMotion.cancel();menuMotion=null;settleMenu(menuOpen);}
         if(avatar!=null)avatar.active(false);
         if(dictating&&dictation!=null){
             pendingVoiceQuestion=null;voiceSendRequested=false;dictation.cancel();dictating=false;
@@ -321,6 +342,7 @@ public final class OfflineChatActivity extends Activity {
     }
 
     private void refreshIdentity(){
+        if(deck!=null)deck.refreshName();
         if(assistantTitle!=null){String title=ShadowIdentity.assistantName(this);assistantTitle.setText(title);setTitle(title);}
         if(avatarSlot!=null){
             placeAvatar(avatarSlot,avatar);
@@ -855,9 +877,53 @@ public final class OfflineChatActivity extends Activity {
             if(keyboard!=null)keyboard.hideSoftInputFromWindow(draft.getWindowToken(),0);
             draft.clearFocus();
         }
-        menuOpen=value;modelPanel.setVisibility(value?View.VISIBLE:View.GONE);
+        boolean changed=menuOpen!=value;
+        menuOpen=value;
+        if(changed)animateMenu(value);else if(menuMotion==null)settleMenu(value);
         settingsMenu.setContentDescription(value?"Скрыть настройки чата":"Настройки чата");
         refresh();
+    }
+
+    private void settleMenu(boolean open){
+        modelPanel.getLayoutParams().height=android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+        modelPanel.setAlpha(1);modelPanel.setTranslationY(0);modelPanel.setTranslationX(0);
+        modelPanel.setVisibility(open?View.VISIBLE:View.GONE);
+        modelPanel.setImportantForAccessibility(open?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        modelPanel.requestLayout();
+    }
+    private void animateMenu(boolean open){
+        boolean moving=menuMotion!=null;
+        if(moving){menuMotion.removeAllListeners();menuMotion.cancel();menuMotion=null;}
+        var parent=(View)modelPanel.getParent();
+        if(deck==null||!parent.isLaidOut()||!android.animation.ValueAnimator.areAnimatorsEnabled()){
+            settleMenu(open);return;
+        }
+        int current=modelPanel.getVisibility()==View.VISIBLE?
+                (moving?Math.max(0,modelPanel.getLayoutParams().height):modelPanel.getHeight()):0;
+        int width=parent.getWidth()-parent.getPaddingLeft()-parent.getPaddingRight();
+        modelPanel.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+        int full=modelPanel.getMeasuredHeight();
+        if(full<=0){settleMenu(open);return;}
+        modelPanel.setVisibility(View.VISIBLE);
+        modelPanel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        menuMotion=android.animation.ValueAnimator.ofInt(current,open?full:0);
+        var curve=new android.view.animation.PathInterpolator(.18f,.68f,.28f,1f);
+        menuMotion.setInterpolator(curve);menuMotion.setDuration(ShadowTabs.duration(this,open?285:210));
+        java.util.function.IntConsumer frame=size->{
+            float show=Math.min(1f,size/(float)full);
+            modelPanel.getLayoutParams().height=size;
+            modelPanel.setAlpha(show);modelPanel.setTranslationY(-dp(9)*(1-show));
+            modelPanel.setTranslationX(dp(8)*(1-show));
+            modelPanel.requestLayout();
+        };
+        frame.accept(current);
+        menuMotion.addUpdateListener(a->frame.accept((int)a.getAnimatedValue()));
+        menuMotion.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator a){menuMotion=null;settleMenu(open);}
+        });
+        menuMotion.start();
     }
 
     private void refresh() {

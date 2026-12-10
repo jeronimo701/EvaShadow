@@ -5,48 +5,75 @@ import android.app.Activity;
 import android.app.ActivityOptions;
 import android.content.Intent;
 import android.view.MotionEvent;
+import android.content.Context;
 import android.view.View;
-import android.widget.Button;
 import android.widget.EditText;
-import android.widget.LinearLayout;
 
 final class ShadowTabs {
     static final String FROM_CHAT_SETTINGS="ru.nanospora.evashadow2.sharedSettings";
+    static final String FROM_SETTINGS="ru.nanospora.evashadow2.returnFromSettings";
     private ShadowTabs(){}
-    static LinearLayout bar(Activity a,boolean chat){
-        var row=new LinearLayout(a);
-        row.setPadding(0,dp(a,4),0,dp(a,10));
-        row.setClipToPadding(false);row.setClipChildren(false);
-        tab(a,row,"Феечка",!chat,()->go(a,false,false));
-        tab(a,row,"Чат",chat,()->go(a,true,false));
-        return row;
+    enum Speed {
+        QUICK("Быстро",.76f), SMOOTH("Плавно",1f), SLOW("Медленно",1.32f);
+        final String label; final float factor;
+        Speed(String label,float factor){this.label=label;this.factor=factor;}
     }
-    private static void tab(Activity a,LinearLayout row,String label,boolean selected,Runnable tap){
-        var b=new Button(a);
-        b.setAllCaps(false);b.setText(label);b.setTextSize(15);b.setSelected(selected);
-        b.setTextColor(selected?EvaGlass.FG:EvaGlass.MUTED);
-        b.setMinHeight(0);b.setMinimumHeight(0);b.setPadding(dp(a,10),0,dp(a,10),0);
-        b.setStateListAnimator(null);b.setBackground(EvaGlass.tile(a,17,selected));
-        b.setElevation(dp(a,selected?3:1));
-        b.setOnClickListener(v->{if(!selected)tap.run();});
-        if(selected&&ValueAnimator.areAnimatorsEnabled()){
-            b.setScaleX(.97f);b.setScaleY(.95f);
-            b.animate().scaleX(1).scaleY(1).setDuration(180).start();
+    static Speed speed(Context c){
+        try{return Speed.valueOf(c.getSharedPreferences("shadow_app_appearance",0).getString("tabMotionSpeed","SMOOTH"));}
+        catch(IllegalArgumentException e){return Speed.SMOOTH;}
+    }
+    static void selectSpeed(Context c,Speed value){
+        c.getSharedPreferences("shadow_app_appearance",0).edit().putString("tabMotionSpeed",value.name()).apply();
+    }
+    static long duration(Context c,int normal){return Math.round(normal*speed(c).factor);}
+    static android.view.animation.PathInterpolator curve(){
+        return new android.view.animation.PathInterpolator(.26f,.13f,.27f,1f);
+    }
+    static void returnFromSettings(Activity a){
+        start(a,new Intent(a,OfflineChatActivity.class).addFlags(
+            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            .putExtra(FROM_SETTINGS,true));
+    }
+    private static void start(Activity a,Intent intent){
+        if(!a.isFinishing()&&!a.isDestroyed()){
+            a.startActivity(intent,ActivityOptions.makeCustomAnimation(a,0,0).toBundle());
+            a.overridePendingTransition(0,0);
         }
-        var slot=new LinearLayout.LayoutParams(0,dp(a,48),1);
-        if(row.getChildCount()>0)slot.leftMargin=dp(a,9);
-        row.addView(b,slot);
+    }
+    static final String TAB_MOTION="ru.nanospora.evashadow2.tabMotion";
+    enum Motion {
+        EDGE("Из-за края","Задняя вкладка разворачивается поверх передней"),
+        DESKTOPS("Рабочие столы","Карточки сдвигаются, как страницы лаунчера"),
+        SOFT("Мягкая смена","Лёгкое уменьшение и проявление без сдвига"),
+        FLIP("Переворот 180°","Обе карточки поднимаются и переворачиваются вместе"),
+        FLIP_REVERSE("Переворот 180°: обратно","Та же анимация в противоположную сторону");
+        boolean isFlip(){return this==FLIP||this==FLIP_REVERSE;}
+        int flipSign(){return this==FLIP_REVERSE?-1:1;}
+        final String title, description;
+        Motion(String title,String description){this.title=title;this.description=description;}
+    }
+    static Motion motion(Context c){
+        String value=c.getSharedPreferences("shadow_app_appearance",0).getString("tabMotion","EDGE");
+        try{return Motion.valueOf(value);}catch(IllegalArgumentException e){return Motion.EDGE;}
+    }
+    static void select(Context c,Motion value){
+        c.getSharedPreferences("shadow_app_appearance",0).edit().putString("tabMotion",value.name()).apply();
     }
     static void go(Activity a,boolean chat,boolean settings){
         if(a.isFinishing()||a.isDestroyed())return;
         Intent intent=new Intent(a,chat?OfflineChatActivity.class:MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         if(settings)intent.putExtra(FROM_CHAT_SETTINGS,true);
-        if(ValueAnimator.areAnimatorsEnabled()){
-            int enter=chat?R.anim.shadow_tab_in_right:R.anim.shadow_tab_in_left;
-            int exit=chat?R.anim.shadow_tab_out_left:R.anim.shadow_tab_out_right;
-            a.startActivity(intent,ActivityOptions.makeCustomAnimation(a,enter,exit).toBundle());
-        }else a.startActivity(intent);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        if(!settings)intent.putExtra(TAB_MOTION,true);
+        View content=a.findViewById(android.R.id.content);
+        ShadowDeck deck=content instanceof android.view.ViewGroup group&&group.getChildCount()>0
+                &&group.getChildAt(0) instanceof ShadowDeck d?d:null;
+        Runnable launch=()->start(a,intent);
+        if(deck!=null&&ValueAnimator.areAnimatorsEnabled()){
+            if(settings)deck.exitScene(true,true,launch);
+            else deck.exitTab(motion(a),chat,launch);
+        }else launch.run();
     }
     static int dp(Activity a,int n){return Math.round(a.getResources().getDisplayMetrics().density*n);}
     static final class Swipe {

@@ -10,6 +10,96 @@ public final class ShadowChecks extends Instrumentation {
  private static void equal(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
  @Override public void onStart(){
   Bundle out=new Bundle();
+  if("factoryAppearanceAndSpacing".equals(opts.getString("keyboardBridge"))){
+   try{
+    var c=getTargetContext();
+    if(!c.getPackageName().endsWith(".factory52b")||!android.os.Build.FINGERPRINT.contains("sdk_gphone")
+       ||android.provider.Settings.Global.getInt(c.getContentResolver(),"airplane_mode_on",0)!=1)
+     throw new AssertionError("Dedicated clean QA app only");
+    FairyAppearanceProfileChecks.run(c);
+    var expected=new DictationAppearance.Settings(0xffc5a3ff,100,56,49,1,-107,false,10);
+    if(!expected.equals(DictationAppearance.load(c))||DictationAppearance.recordingGrowth(c)!=5
+        ||DictationAppearance.skin(c)!=DictationFairyGlyph.CLASSIC
+        ||!new KeyboardButtonAppearance.Settings(80,60,80,95).equals(KeyboardButtonAppearance.load(c)))
+     throw new AssertionError("Active defaults differ from the clean-install profile");
+    OneShotStylesUiChecks.factoryChipSpacing(this);
+    out.putString("result","PASS factory preset and equal visual spacing on both sides");finish(-1,out);
+   }catch(Throwable e){out.putString("result","FAIL: "+e);out.putString("trace",android.util.Log.getStackTraceString(e));finish(0,out);}
+   return;
+  }
+  if("markedNoteWithoutEditorReceipt".equals(opts.getString("keyboardBridge"))){
+   try{OneShotStylesUiChecks.markedNoteWithoutEditorReceipt(this);out.putString("result","PASS marked note independent of editor receipt");finish(-1,out);}
+   catch(Throwable error){out.putString("result","FAIL: "+error);out.putString("trace",android.util.Log.getStackTraceString(error));finish(0,out);}
+   return;
+  }
+  if("coldNotebook".equals(opts.getString("keyboardBridge"))){
+   try{
+    var c=getTargetContext();
+    if(!android.os.Build.FINGERPRINT.contains("sdk_gphone")||
+        android.provider.Settings.Global.getInt(c.getContentResolver(),"airplane_mode_on",0)!=1)
+     throw new AssertionError("Dedicated offline emulator only");
+    String id=System.currentTimeMillis()+"-"+java.util.UUID.randomUUID().toString().replace("-","");
+    String draft="Cold notebook synthetic fixture "+id;
+    var first=QuickNoteBridge.save(c,draft,id);
+    var repeat=QuickNoteBridge.save(c,draft,id);
+    out.putString("result",first+"/"+repeat);
+    out.putString("synthetic_id",id);
+    finish(first==QuickNoteBridge.Result.SAVED&&repeat==first?-1:0,out);
+   }catch(Throwable error){out.putString("result",String.valueOf(error));finish(0,out);}
+   return;
+  }
+  if(java.util.Set.of("quickNote","quickNoteLive","quickNoteHold").contains(opts.getString("keyboardBridge",""))){
+   var prefs=getTargetContext().getSharedPreferences("shadow_dictation",0);
+   String[] keys={"bubbleOpacity","keyButtonOpacity","keyButtonShade","keyButtonMatte","keyButtonSize"};
+   boolean[] existed=new boolean[keys.length];int[] old=new int[keys.length];
+   boolean live="quickNoteLive".equals(opts.getString("keyboardBridge"));
+   if(live){
+    for(int i=0;i<keys.length;i++){existed[i]=prefs.contains(keys[i]);old[i]=prefs.getInt(keys[i],0);}
+    prefs.edit().putInt("bubbleOpacity",42).putInt("keyButtonOpacity",83).putInt("keyButtonShade",58)
+      .putInt("keyButtonMatte",74).putInt("keyButtonSize",117).commit();
+   }
+   int code=-1;
+   try{OneShotStylesUiChecks.runQuickNote(this,opts.getString("keyboardBridge"));out.putString("result","PASS quick note");}
+   catch(Throwable e){code=0;out.putString("result","FAIL: "+e);out.putString("trace",android.util.Log.getStackTraceString(e));}
+   finally{if(live){var edit=prefs.edit();for(int i=0;i<keys.length;i++)if(existed[i])edit.putInt(keys[i],old[i]);else edit.remove(keys[i]);edit.commit();}}
+   finish(code,out);return;
+  }
+  if("realTranslation".equals(opts.getString("keyboardBridge"))){
+   try{
+    var c=getTargetContext();
+    if(!DictationPolish.editorModelInstalled(c))throw new AssertionError("No checked QA model installed");
+    String[] sample={"Закрой, пожалуйста, окно до 18:00.","Please send the document on Friday."};
+    var dirs=DictationTranslation.Direction.values();
+    var summary=new StringBuilder();
+    for(int i=0;i<dirs.length;i++){
+     final int idx=i;var latch=new java.util.concurrent.CountDownLatch(1);
+     var result=new java.util.concurrent.atomic.AtomicReference<DictationTranslation.Result>();
+     long start=android.os.SystemClock.elapsedRealtime();
+     var job=DictationTranslation.start(c,dirs[i],sample[i],r->{result.set(r);latch.countDown();});
+     if(!latch.await(70,java.util.concurrent.TimeUnit.SECONDS)){job.cancel();throw new AssertionError("QA callback timed out");}
+     var r=result.get();summary.append(dirs[i]).append(": ").append(r.status())
+        .append(" ").append(android.os.SystemClock.elapsedRealtime()-start).append(" ms: ")
+        .append(r.text()).append("\n");
+    }
+    out.putString("result",summary.toString());finish(-1,out);
+   }catch(Throwable failure){out.putString("result","FAIL: "+failure);finish(0,out);}
+   return;
+  }
+  if("keyboardCategories".equals(opts.getString("keyboardBridge"))){
+   try{OneShotStylesUiChecks.keyboardCategories(this);out.putString("result","PASS collapsed controls and translation direction");finish(-1,out);}
+   catch(Throwable failure){out.putString("result","FAIL: "+failure);out.putString("trace",android.util.Log.getStackTraceString(failure));finish(0,out);}
+   return;
+  }
+  if("stylesOff".equals(opts.getString("keyboardBridge"))){
+   try{OneShotStylesUiChecks.keyboardStylesOff(this);out.putString("result","PASS styles switch, raw insertion and standalone Remember");finish(-1,out);}
+   catch(Throwable failure){out.putString("result","FAIL: "+failure);out.putString("trace",android.util.Log.getStackTraceString(failure));finish(0,out);}
+   return;
+  }
+  if("rewriteMatrix".equals(opts.getString("keyboardBridge"))){
+   try{OneShotStylesUiChecks.runRewriteMatrix(this);out.putString("result","PASS all styles keyboard finalization and commit");finish(-1,out);}
+   catch(Throwable failure){out.putString("result","FAIL: "+failure);out.putString("trace",android.util.Log.getStackTraceString(failure));finish(0,out);}
+   return;
+  }
   if("longRevision".equals(opts.getString("keyboardBridge"))){
    try{ShadowKeyboardIntegration.runLongRevision(this);out.putString("result","PASS long post-insertion pencil: 3 local styles, undo, Qwen untouched");finish(-1,out);}
    catch(Throwable failure){out.putString("result","FAIL: "+failure);out.putString("trace",android.util.Log.getStackTraceString(failure));finish(0,out);}
@@ -25,6 +115,10 @@ public final class ShadowChecks extends Instrumentation {
     getTargetContext().getSharedPreferences("shadow_dictation",android.content.Context.MODE_PRIVATE)
         .edit().putBoolean("enabled",true).commit();
     out.putString("result","OVERLAY_QA_SETUP_ONLY");finish(android.app.Activity.RESULT_OK,out);return;
+   }
+   if("yes".equals(opts.getString("fairyAppearanceProfile"))){
+    FairyAppearanceProfileChecks.run(getTargetContext());
+    out.putString("result","FAIRY_APPEARANCE_PROFILE_OK");finish(android.app.Activity.RESULT_OK,out);return;
    }
    if("yes".equals(opts.getString("appearanceUi"))){
     ShadowAvatarChecks.run(this);

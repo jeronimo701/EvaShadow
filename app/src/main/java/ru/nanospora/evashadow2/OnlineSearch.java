@@ -35,7 +35,6 @@ final class OnlineSearch {
                     ()->prefs.edit().putString(PREF,OnlineSearchRoute.Provider.GOOGLE_AI.name()).apply()),
                 new CommandAppDialog.Choice("GigaChat","Публичный портал. Выбери вариант без входа и вставь вопрос, если гостевой режим доступен.",current==OnlineSearchRoute.Provider.GIGACHAT,
                     ()->prefs.edit().putString(PREF,OnlineSearchRoute.Provider.GIGACHAT.name()).apply())),
-            new CommandAppDialog.Action("Открыть читалку",true,()->reader(a)),
             new CommandAppDialog.Action("Снова показать предупреждение",false,
                 ()->prefs.edit().remove(CONSENT).apply()),
             new CommandAppDialog.Action("Закрыть",false,null));

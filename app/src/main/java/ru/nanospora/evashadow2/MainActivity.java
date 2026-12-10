@@ -59,6 +59,10 @@ public class MainActivity extends Activity {
  private ShadowAvatar fairyReplyDefault;
  private TextView assistantTitle;
  private boolean settingsFromChat;
+ private ShadowDeck deck;
+ private AppTypography typography;
+ private Button typographyButton, tabMotionButton, tabSpeedButton;
+ private boolean closeChatSettingsOnResume;
  private final ShadowTabs.Swipe tabSwipe=new ShadowTabs.Swipe();
  private TalkButton mic;
  private Button install, cancel, modelSwitch, download, cancelDownload;
@@ -87,8 +91,8 @@ public class MainActivity extends Activity {
  private boolean splitHome;
  private final Runnable flexLayout=this::applyFlexLayout;
  private enum SettingsSection {
-  DICTATION("Диктовка"), COMMANDS("Команды и голос"), MODELS("Модели"),
-  LOOK("Внешний вид"), SYSTEM("Доступы и помощь");
+  DICTATION("Диктовка"), KEYBOARD("Кнопки у клавиатуры"), MODELS("Модели и голос"),
+  LOOK("Оформление и экран"), COMMANDS("Команды и поиск"), ACCESS("Разрешения и помощь");
   final String title;
   SettingsSection(String title){this.title=title;}
  }
@@ -96,7 +100,8 @@ public class MainActivity extends Activity {
  private SettingsSection settingsSection;
  private LinearLayout settingsBody,settingsHub;
  private TextView settingsTitle,settingsNote,downloadModelHint;
- private Button settingsEntry,settingsDownload,sendText,dictationToggle;
+ private Button settingsEntry,settingsDownload,sendText,keyboardToggleShortcut,chatModelButton,keyboardModelButton;
+ private final SharedPreferences.OnSharedPreferenceChangeListener quickSettingsListener=(prefs,key)->refreshKeyboardShortcuts();
  private boolean settingsOpen,whisperConfirm;
  private WidgetLaunchGate.Action widgetAction;
  private TextView widgetDictationHint;
@@ -135,11 +140,13 @@ public class MainActivity extends Activity {
   homePage=page();controlsPage=page();settingsPage=page();
   controlsPage.setVisibility(View.GONE);
   LinearLayout home=homeContent=pageContent(homePage);
-  LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);home.addView(header,new LinearLayout.LayoutParams(-1,-2));
+  LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
+  if(compactWidget())home.addView(header,new LinearLayout.LayoutParams(-1,-2));
   TextView title=assistantTitle=label(ShadowIdentity.assistantName(this),26,FG);setTitle(ShadowBranding.name(this));title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-  settingsEntry=button(header,"⚙",()->showSettings(true));
+  settingsEntry=button(header,"⚙",this::openSettingsAnimated);
   settingsEntry.setContentDescription("Настройки");settingsEntry.setTextSize(26);settingsEntry.setPadding(0,0,0,0);
-  settingsEntry.setLayoutParams(new LinearLayout.LayoutParams(dp(54),dp(54)));
+  settingsEntry.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));
+  if(!compactWidget())ShadowDeck.headerAction(this,settingsEntry);
   if(compactWidget()){
    title.setTextSize(19);
    settingsEntry.setText("×");settingsEntry.setContentDescription("Закрыть быстрый диалог");
@@ -147,7 +154,6 @@ public class MainActivity extends Activity {
    settingsEntry.setLayoutParams(new LinearLayout.LayoutParams(dp(46),dp(44)));
   }
 
-  if(!compactWidget())home.addView(ShadowTabs.bar(this,false),new LinearLayout.LayoutParams(-1,-2));
   int portraitDp=portraitSize(getResources().getConfiguration());
   face=new ShadowAvatar(this,true);
   LinearLayout.LayoutParams portrait=new LinearLayout.LayoutParams(dp(portraitDp),dp(portraitDp));
@@ -195,11 +201,7 @@ public class MainActivity extends Activity {
   TextView privacy=label("Запись только по нажатию",13,MUTED);privacy.setGravity(Gravity.CENTER);privacy.setPadding(0,dp(9),0,0);controls.addView(privacy);
 
   LinearLayout settings=pageContent(settingsPage);
-  settings.setPadding(dp(16),dp(7),dp(16),dp(18));
-  // A fill-viewport ScrollView gives spare height to this spacer. If content is taller, the spacer stays at zero.
-  // Keep the settings block to the bottom on both the full screen and a Flex pane.
-  View settingsAir=new View(this);settingsAir.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-  settings.addView(settingsAir,new LinearLayout.LayoutParams(-1,0,1));
+  settings.setPadding(dp(12),dp(7),dp(12),dp(20));
   LinearLayout settingHeader=new LinearLayout(this);settingHeader.setGravity(Gravity.CENTER_VERTICAL);
   settings.addView(settingHeader,new LinearLayout.LayoutParams(-1,-2));
   Button back=SettingsCards.card(this,"‹",null,null,this::backSettings);
@@ -221,33 +223,46 @@ public class MainActivity extends Activity {
   settingsBody=new LinearLayout(this);settingsBody.setOrientation(LinearLayout.VERTICAL);
   settings.addView(settingsBody,new LinearLayout.LayoutParams(-1,-2));
   settingsHub=settingsPanel();
-  settingsRow(settingsHub,category(SettingsSection.DICTATION,"Феечка, вставка и текст",SettingsCards.Icon.TYPE),
-   category(SettingsSection.COMMANDS,"Фразы, поиск и озвучка",SettingsCards.Icon.COMMAND));
-  settingsRow(settingsHub,category(SettingsSection.MODELS,"Распознавание и офлайн-чат",SettingsCards.Icon.MODEL),
-   category(SettingsSection.LOOK,"Значок, персонажи и запуск",SettingsCards.Icon.FAIRY));
-  settingsRow(settingsHub,category(SettingsSection.SYSTEM,"Разрешения и помощь",SettingsCards.Icon.DEVICE));
+  keyboardToggleShortcut=setting("Показывать Феечку у клавиатуры",this::toggleDictation);
+  keyboardToggleShortcut.setCompoundDrawablesRelative(null,null,null,null);
+  settingsRow(settingsHub,keyboardToggleShortcut,
+   category(SettingsSection.DICTATION,"Запись, вставка, стили и история текста",SettingsCards.Icon.TYPE),
+   category(SettingsSection.KEYBOARD,"Какие кнопки видны, как выглядят и где стоят",SettingsCards.Icon.FAIRY),
+   category(SettingsSection.MODELS,"Распознавание речи, Qwen, офлайн-чат и озвучка",SettingsCards.Icon.MODEL),
+   category(SettingsSection.LOOK,"Персонажи, ярлык, экран и виджеты",SettingsCards.Icon.FAIRY),
+   category(SettingsSection.COMMANDS,"Команды телефона, поиск и приватность ввода",SettingsCards.Icon.COMMAND),
+   category(SettingsSection.ACCESS,"Системные разрешения и быстрая настройка",SettingsCards.Icon.DEVICE));
   settingsHint(settingsHub,"Микрофон включается только по нажатию.");
-  LinearLayout dictation=detail(SettingsSection.DICTATION,"Диктовка печатает в выбранном поле, не выполняя команды телефона.");
-  widgetDictationHint=label("",14,ACCENT);widgetDictationHint.setPadding(dp(2),dp(3),dp(2),dp(5));
-  widgetDictationHint.setVisibility(View.GONE);dictation.addView(widgetDictationHint);
-  sectionLabel(dictation,"Ввод");
-  dictationToggle=setting("",this::toggleDictation);refreshDictationToggle();
-  settingsRow(dictation,dictationToggle,setting("Остановка диктовки",()->DictationStopSettings.show(this)));
-  settingsRow(dictation,setting("Словарь диктовки",()->DictationDictionaryUi.show(this)),
-   setting("Обработка текста",()->DictationPolish.settings(this)));
-  settingsRow(dictation,setting("Последняя диктовка",()->safeStart(new Intent(this,DictationRecoveryActivity.class))));
-  sectionLabel(dictation,"Поведение и уведомления");
-  settingsOptions(dictation,DictationFeedback.checkbox(this),DictationFeedback.keepCheckbox(this));
-  LinearLayout commands=detail(SettingsSection.COMMANDS,"Голосовые команды, ответы и поиск.");
-  sectionLabel(commands,"Команды телефона");
-  settingsRow(commands,setting("Мои команды",()->learned().show()),setting("Все команды",()->OfflinePhoneActions.showHelp(this)));
-  settingsRow(commands,setting("Приложения для команд",this::aliasSettings),setting("Проверить погоду",()->weather(null)));
-  sectionLabel(commands,"Поиск и ответы");
-  settingsRow(commands,setting("Поиск в интернете",()->OnlineSearch.settings(this,getPreferences(MODE_PRIVATE))),setting("Читалка ответа",()->OnlineSearch.reader(this)));
-  voiceButton=setting("Офлайн-голос: выключен",this::voiceMenu);settingsRow(commands,voiceButton);
-  commandPrivacySetting=commandKeyboardPrivacyCheckbox();settingsOptions(commands,commandPrivacySetting);
+
+  LinearLayout dictation=detail(SettingsSection.DICTATION,"Диктовка печатает в выбранном поле и не выполняет команды телефона.");
+  sectionLabel(dictation,"Запись и вставка");
+  settingsRow(dictation,setting("Остановка диктовки","Пауза, жесты, проверка поля и способ вставки",()->DictationStopSettings.show(this)));
+  sectionLabel(dictation,"Стили и перевод");
+  settingsRow(dictation,setting("Обработка текста","Стиль по умолчанию, свои правила, лимит и проверка стилей",()->DictationPolish.settings(this)));
+  sectionLabel(dictation,"Словарь и пунктуация");
+  settingsRow(dictation,setting("Словарь диктовки","Имена, замены, пробелы и точка в конце",()->DictationDictionaryUi.show(this)));
+  sectionLabel(dictation,"Подсказки");
+  settingsOptions(dictation,DictationFeedback.checkbox(this));
+  sectionLabel(dictation,"История диктовки");
+  settingsOptions(dictation,DictationFeedback.keepCheckbox(this));
+  settingsRow(dictation,setting("Последняя диктовка и невставленный текст","Посмотреть или скопировать текст",()->safeStart(new Intent(this,DictationRecoveryActivity.class))));
+
+  LinearLayout keyboard=detail(SettingsSection.KEYBOARD,"Настрой саму Феечку и кнопки рядом с ней.");
+  sectionLabel(keyboard,"Оформление и положение");
+  settingsRow(keyboard,setting("Предпросмотр и оформление","Стекло, размер, положение и перенос профиля",()->DictationAppearance.show(this)));
+  sectionLabel(keyboard,"Какие кнопки показывать");
+  settingsOptions(keyboard,DictationKeyboardTools.stylesSwitch(this));
+  settingsHint(keyboard,"Показывает карандаш. Без него вставляется исходный текст, сохранённый стиль не сбрасывается.");
+  settingsOptions(keyboard,DictationKeyboardTools.translationSwitch(this));
+  settingsHint(keyboard,"Русский ↔ английский. Для перевода нужен файл из «Модели и голос». Текст не уходит в интернет.");
+  settingsOptions(keyboard,DictationKeyboardTools.rememberSwitch(this));
+  settingsHint(keyboard,"Показывает закладку для сохранения текста в Память Тени. Выключение не удаляет заметки.");
+  settingsOptions(keyboard,DictationKeyboardTools.collapseSwitch(this));
+  settingsHint(keyboard,"Стрелка ‹ выдвигает только включённые кнопки, без отдельного меню.");
+
   LinearLayout models=detail(SettingsSection.MODELS,"Модели работают на телефоне после скачивания.");
   sectionLabel(models,"Распознавание речи");
+  settingsHint(models,"Движок превращает голос в текст. Для простой диктовки модель чата не нужна.");
   downloadModelHint=settingsHint(models,"");
   modelSwitch=setting("Выбрать движок",this::chooseModel);settingsRow(models,modelSwitch);
   settingsDownload=setting("Скачать модель",()->{showSettings(false);confirmDownload();});
@@ -257,46 +272,80 @@ public class MainActivity extends Activity {
    startActivityForResult(pick,PACK);
   });
   settingsRow(models,settingsDownload,install);
+  sectionLabel(models,"Стили и перевод");
+  keyboardModelButton=setting("Модель для стилей и перевода",()->DictationPolish.keyboardModels(this));
+  settingsRow(models,keyboardModelButton);
   sectionLabel(models,"Офлайн-чат");
-  settingsRow(models,setting("Модель для чата",()->safeStart(new Intent(this,OfflineChatActivity.class)
-    .putExtra(OfflineChatActivity.OPEN_MODEL_PANEL,true))));
-  LinearLayout looks=detail(SettingsSection.LOOK,"Четыре независимых облика. Выбор на одном экране не меняет остальные.");
+  settingsHint(models,"Эта модель отвечает в чате. Для клавиатуры модель выбирается отдельно.");
+  chatModelButton=setting("Модель для чата",()->safeStart(new Intent(this,OfflineChatActivity.class)
+    .putExtra(OfflineChatActivity.OPEN_MODEL_PANEL,true)));
+  settingsRow(models,chatModelButton);
+  sectionLabel(models,"Озвучка");
+  settingsHint(models,"Голос читает ответы вслух. На распознавание речи и перевод не влияет.");
+  voiceButton=setting("Офлайн-голос: выключен",this::voiceMenu);
+  settingsRow(models,voiceButton,setting("Читалка ответа",()->OnlineSearch.reader(this)));
+
+  LinearLayout looks=detail(SettingsSection.LOOK,"Можно менять каждый облик отдельно.");
   sectionLabel(looks,"Значок и персонажи");
-  settingsRow(looks,setting("Значок приложения",()->LauncherAppearance.show(this)),
-   setting("Феечка у клавиатуры",()->DictationAppearance.show(this)));
-  settingsRow(looks,setting("Персонаж · Феечка",()->ShadowIdentity.showAvatar(this,ShadowIdentity.Surface.FAIRY,this::refreshIdentity)),
-   setting("Аватар · Чат",()->ShadowIdentity.showAvatar(this,ShadowIdentity.Surface.OFFLINE_CHAT,this::refreshIdentity)));
-  sectionLabel(looks,"Рабочий стол и подпись в чате");
-  settingsRow(looks,setting("Ярлык на рабочем столе",()->ShadowBranding.showShortcut(this)),
+  settingsRow(looks,setting("Персонаж · Феечка",()->ShadowIdentity.showAvatar(this,ShadowIdentity.Surface.FAIRY,this::refreshIdentity)));
+  sectionLabel(looks,"Офлайн-чат");
+  settingsRow(looks,setting("Аватар · Чат",()->ShadowIdentity.showAvatar(this,ShadowIdentity.Surface.OFFLINE_CHAT,this::refreshIdentity)),
    setting("Мой ник",()->ShadowIdentity.showNickname(this,this::refreshIdentity)));
+  sectionLabel(looks,"Значок и ярлык");
+  settingsRow(looks,setting("Значок приложения",()->LauncherAppearance.show(this)),
+   setting("Ярлык на рабочем столе",()->ShadowBranding.showShortcut(this)));
+  sectionLabel(looks,"Шрифт");
+  typographyButton=setting("Шрифт приложения",this::chooseTypography);settingsRow(looks,typographyButton);
+  refreshTypographyButton();
   sectionLabel(looks,"Экран и виджеты");
+  tabMotionButton=setting("Переход между вкладками",this::chooseTabMotion);
+  tabSpeedButton=setting("Скорость анимаций",this::chooseTabSpeed);
+  settingsRow(looks,tabMotionButton,tabSpeedButton);refreshTabMotionButton();
   flexButton=setting("",this::chooseFlex);
   try{flexMode=ShadowFlex.Mode.valueOf(getPreferences(MODE_PRIVATE).getString("flexMode","AUTO"));}
   catch(IllegalArgumentException ignored){}
   paintFlex();
-  settingsRow(looks,setting("Экран при открытии",this::pickStartupScreen),flexButton);
-  settingsRow(looks,setting("Настройка виджетов",()->WidgetConfigureActivity.showPlaced(this)),setting("Добавить феечку",this::pinFairy));
-  LinearLayout system=detail(SettingsSection.SYSTEM,"Проверь, что нужно для диктовки и команд Android.");
-  sectionLabel(system,"Доступы");
-  settingsRow(system,setting("Проверка доступов",()->ShadowAccessChecks.show(this,settingsPage,()->modelReady(),
+  settingsRow(looks,setting("Экран при открытии",this::pickStartupScreen),flexButton,
+   setting("Настройка виджетов",()->WidgetConfigureActivity.showPlaced(this)),setting("Добавить феечку",this::pinFairy));
+
+  LinearLayout commands=detail(SettingsSection.COMMANDS,"Что Феечка делает по голосовой команде и где ищет ответы.");
+  sectionLabel(commands,"Команды телефона");
+  settingsRow(commands,setting("Мои команды",()->learned().show()),setting("Все команды",()->OfflinePhoneActions.showHelp(this)),
+   setting("Приложения для команд",this::aliasSettings),setting("Проверить погоду",()->weather(null)));
+  sectionLabel(commands,"Поиск и ввод");
+  settingsRow(commands,setting("Поиск в интернете",()->OnlineSearch.settings(this,getPreferences(MODE_PRIVATE))));
+  commandPrivacySetting=commandKeyboardPrivacyCheckbox();settingsOptions(commands,commandPrivacySetting);
+  LinearLayout access=detail(SettingsSection.ACCESS,"Проверь, какие возможности Android уже разрешил.");
+  widgetDictationHint=label("",14,ACCENT);widgetDictationHint.setPadding(dp(2),dp(3),dp(2),dp(5));
+  widgetDictationHint.setVisibility(View.GONE);access.addView(widgetDictationHint);
+  sectionLabel(access,"Доступы");
+  settingsRow(access,setting("Проверка доступов",()->ShadowAccessChecks.show(this,settingsPage,()->modelReady(),
       ()->requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},ACCESS_MIC),
       this::askRole,()->{showSettings(false);confirmDownload();},this::toggleDictation)),
-   setting("Разрешения команд",()->PhonePermissionSettings.show(this)));
-  settingsRow(system,setting("Спецвозможности Android",this::openDictationAccessibility),setting("Помощница по умолчанию",this::askRole));
-  settingsRow(system,setting("Карточка приложения",()->safeStart(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+   setting("Разрешения команд",()->PhonePermissionSettings.show(this)),
+   setting("Спецвозможности Android",this::openDictationAccessibility),setting("Помощница по умолчанию",this::askRole),
+   setting("Карточка приложения",()->safeStart(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
     android.net.Uri.fromParts("package",getPackageName(),null)))));
-  sectionLabel(system,"Помощь");
-  settingsRow(system,setting("Быстрая настройка",this::showFirstSetup),
+  sectionLabel(access,"Помощь");
+  settingsRow(access,setting("Быстрая настройка",this::showFirstSetup),
    setting("О приложении",()->ShadowAbout.show(this,settingsPage)));
   flex=new ShadowFlex(this,feature->{fold=feature;queueFlexLayout();});
   pages.addOnLayoutChangeListener((v,l,t,r,bottom,ol,ot,oright,ob)->{
    if(l!=ol||t!=ot||r!=oright||bottom!=ob)queueFlexLayout();
   });
-  setContentView(pages);
+  if(compactWidget())setContentView(pages);
+  else{
+   deck=new ShadowDeck(this,false,header,pages,()->ShadowTabs.go(this,true,false));setContentView(deck);
+   typography=new AppTypography(deck);
+  }
   settingsFromChat=!compactWidget()&&getIntent().getBooleanExtra(ShadowTabs.FROM_CHAT_SETTINGS,false);
   showSettings(settingsFromChat||(!compactWidget()&&b!=null&&b.getBoolean("settingsOpen")));
+  if(deck!=null&&b==null){
+   if(settingsFromChat)deck.enterScene(true);
+   else if(getIntent().getBooleanExtra(ShadowTabs.TAB_MOTION,false))deck.enterTab();
+  }
   if(settingsOpen&&b!=null&&b.getString("settingsSection")!=null){
-   try{String saved=b.getString("settingsSection");selectSettings("VOICE".equals(saved)?SettingsSection.COMMANDS:SettingsSection.valueOf(saved));}catch(IllegalArgumentException ignored){}
+   try{String saved=b.getString("settingsSection");selectSettings("VOICE".equals(saved)?SettingsSection.MODELS:"SYSTEM".equals(saved)?SettingsSection.ACCESS:SettingsSection.valueOf(saved));}catch(IllegalArgumentException ignored){}
   }
   updateModel();pages.setFocusableInTouchMode(true);pages.requestFocus();
   receiveWidgetAction(getIntent());
@@ -313,7 +362,13 @@ public class MainActivity extends Activity {
  @Override protected void onNewIntent(Intent intent){
   super.onNewIntent(intent);
   if(!compactWidget()&&intent.getBooleanExtra(ShadowTabs.FROM_CHAT_SETTINGS,false)){
-   settingsFromChat=true;showSettings(true);return;
+   closeChatSettingsOnResume=false;settingsFromChat=true;showSettings(true);
+   if(deck!=null)deck.enterScene(true);
+   return;
+  }
+  if(deck!=null&&intent.getBooleanExtra(ShadowTabs.TAB_MOTION,false)){
+   if(settingsOpen){closeChatSettingsOnResume=false;settingsFromChat=false;showSettings(false);}
+   deck.enterTab();return;
   }
   receiveWidgetAction(intent);
  }
@@ -325,6 +380,47 @@ public class MainActivity extends Activity {
    ShadowTabs.go(this,true,false);return true;
   }
   return super.dispatchTouchEvent(event);
+ }
+ private void chooseTabSpeed(){
+  var choices=new java.util.ArrayList<CommandAppDialog.Choice>();
+  var selected=ShadowTabs.speed(this);
+  for(var option:ShadowTabs.Speed.values()){
+   choices.add(new CommandAppDialog.Choice(option.label,null,option==selected,()->{
+    ShadowTabs.selectSpeed(this,option);refreshTabMotionButton();
+   }));
+  }
+  CommandAppDialog.show(this,"Скорость анимаций","Для вкладок, настроек и меню чата.",choices,
+   new CommandAppDialog.Action("Закрыть",false,null));
+ }
+ private void refreshTabMotionButton(){
+  if(tabSpeedButton!=null)settingsRowText(tabSpeedButton,"Скорость анимаций",ShadowTabs.speed(this).label);
+  if(tabMotionButton!=null)settingsRowText(tabMotionButton,"Переход между вкладками",ShadowTabs.motion(this).title);
+ }
+ private void chooseTabMotion(){
+  var choices=new java.util.ArrayList<CommandAppDialog.Choice>();
+  var currentMotion=ShadowTabs.motion(this);
+  for(var option:ShadowTabs.Motion.values()){
+   choices.add(new CommandAppDialog.Choice(option.title,option.description,option==currentMotion,()->{
+    ShadowTabs.select(this,option);refreshTabMotionButton();
+   }));
+  }
+  CommandAppDialog.show(this,"Переход между вкладками","Как переключаются Феечка и офлайн-чат.",choices,
+   new CommandAppDialog.Action("Закрыть",false,null));
+ }
+ private void refreshTypographyButton(){
+  if(typographyButton!=null)settingsRowText(typographyButton,"Шрифт приложения",AppTypography.selected(this).label);
+ }
+ private void chooseTypography(){
+  var selected=AppTypography.selected(this);
+  var choices=new java.util.ArrayList<CommandAppDialog.Choice>();
+  for(var option:AppTypography.Option.values())choices.add(new CommandAppDialog.Choice(option.label,"Съешь ещё этих мягких булок",option==selected,()->setTypography(option),option.styled(this,Typeface.NORMAL)));
+  CommandAppDialog.show(this,"Шрифт приложения","Применяется к Феечке, чату и настройкам.",choices,
+   new CommandAppDialog.Action("Отмена",false,null));
+ }
+ private void setTypography(AppTypography.Option option){
+  AppTypography.select(this,option);refreshTypographyButton();
+  if(typography!=null)typography.refresh();
+  if(deck!=null)deck.refreshName();
  }
  private void refreshIdentity(){
   if(assistantTitle!=null){String name=ShadowIdentity.assistantName(this);assistantTitle.setText(name);setTitle(name);}
@@ -390,12 +486,13 @@ public class MainActivity extends Activity {
    settingsNote.setText("Сначала скачай офлайн-модель для диктовки.");
    settingsNote.setVisibility(View.VISIBLE);return;
   }
-  selectSettings(SettingsSection.DICTATION);
+  selectSettings(!enabled?null:SettingsSection.ACCESS);
   String message;
   if(!enabled||!micAllowed)message="Включи феечку и разреши микрофон. Виджет запись не запускает.";
   else if(!DictationOverlayService.isConnected())message="Нажми «Настроить доступ к вставке» и включи диктовку в настройках Android.";
   else message="Диктовка готова. Открой обычное поле ввода и нажми феечку рядом с клавиатурой.";
-  widgetDictationHint.setText(message);widgetDictationHint.setVisibility(View.VISIBLE);
+   if(!enabled){settingsNote.setText(message);settingsNote.setVisibility(View.VISIBLE);}
+   else{widgetDictationHint.setText(message);widgetDictationHint.setVisibility(View.VISIBLE);}
  }
  private void openWidgetDraft(){
   if(widgetDraft!=null&&widgetDraft.isShowing())return;
@@ -424,8 +521,17 @@ public class MainActivity extends Activity {
  }
  private SharedPreferences dictationPrefs(){return getSharedPreferences("shadow_dictation",MODE_PRIVATE);}
  private void refreshDictationToggle(){
-  if(dictationToggle!=null)dictationToggle.setText(dictationPrefs().getBoolean("enabled",false)
-    ?"Выключить феечку у клавиатуры":"Включить феечку у клавиатуры");
+  refreshKeyboardShortcuts();
+ }
+ private void refreshKeyboardShortcuts(){
+  if(keyboardToggleShortcut!=null){
+   boolean allowed=dictationPrefs().getBoolean("enabled",false);
+   settingsRowText(keyboardToggleShortcut,"Показывать Феечку у клавиатуры",allowed?
+    (ShadowAccessChecks.serviceEnabled(this)?"Включена · нажми, чтобы выключить":"Включена в приложении · проверь доступы"):
+    "Выключена · нажми, чтобы включить");
+  }
+  if(keyboardModelButton!=null)
+   settingsRowText(keyboardModelButton,"Модель для стилей и перевода",DictationPolish.editorModelLabel(this));
  }
  private void openDictationAccessibility(){
   if(!safeStart(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))status.setText("Открой в настройках Android «Специальные возможности» → «Диктовка Тени Евы».");
@@ -658,44 +764,108 @@ public class MainActivity extends Activity {
  private TextView settingsHint(LinearLayout panel,String text){
   TextView hint=label(text,14,MUTED);hint.setPadding(dp(2),dp(9),dp(2),dp(3));panel.addView(hint);return hint;
  }
- private Button setting(String title,Runnable action){return SettingsCards.card(this,title,null,null,action);}
+ private Button setting(String title,Runnable action){return setting(title,null,action);}
+ private Button setting(String title,String summary,Runnable action){
+  return settingsListButton(title,summary,null,action);
+ }
  private Button category(SettingsSection s,String hint,SettingsCards.Icon icon){
-  return SettingsCards.card(this,s.title,hint,icon,()->selectSettings(s));
+  return settingsListButton(s.title,hint,icon,()->selectSettings(s));
+ }
+ private void settingsRowText(Button button,String title,String summary){
+  if(summary==null||summary.isEmpty()){button.setText(title);return;}
+  var text=new android.text.SpannableString(title+"\n"+summary);
+  int flags=android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;
+  text.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),0,title.length(),flags);
+  text.setSpan(new android.text.style.RelativeSizeSpan(.83f),title.length()+1,text.length(),flags);
+  text.setSpan(new android.text.style.ForegroundColorSpan(MUTED),title.length()+1,text.length(),flags);
+  button.setText(text);
+ }
+ private Button settingsListButton(String title,String summary,SettingsCards.Icon icon,Runnable action){
+  Button row=SettingsCards.card(this,title,null,icon,action);
+  var art=row.getCompoundDrawablesRelative()[1];
+  var arrow=new android.graphics.drawable.Drawable(){
+   private final android.graphics.Paint pen=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+   @Override public void draw(android.graphics.Canvas c){
+    var b=getBounds();
+    pen.setColor(MUTED);pen.setStrokeWidth(dp(2));pen.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+    float mid=b.exactCenterX(),y=b.exactCenterY(),size=dp(4);
+    float dir=row.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL?-1:1;
+    c.drawLine(mid-dir*size,y-size,mid,y,pen);
+    c.drawLine(mid,y,mid-dir*size,y+size,pen);
+   }
+   @Override public void setAlpha(int alpha){}
+   @Override public void setColorFilter(android.graphics.ColorFilter filter){}
+   @Override public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
+  };
+  int size=dp(20);arrow.setBounds(0,0,size,size);
+  row.setCompoundDrawablesRelative(art,null,arrow,null);
+  row.setCompoundDrawablePadding(dp(13));
+  row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+  row.setTextSize(16);row.setElevation(0);
+  row.setMinHeight(0);row.setMinimumHeight(dp(54));
+  row.setPaddingRelative(dp(13),dp(10),dp(10),dp(10));
+  row.setBackground(new android.graphics.drawable.RippleDrawable(
+    ColorStateList.valueOf(0x29c3a3f1),bubble(0x0cfff4ff,10),null));
+  settingsRowText(row,title,summary);
+  return row;
  }
  private void sectionLabel(LinearLayout panel,String text){
   TextView heading=label(text,13,ACCENT);heading.setTypeface(null,Typeface.BOLD);
-  heading.setAccessibilityHeading(true);heading.setPadding(dp(2),dp(14),dp(2),dp(1));panel.addView(heading);
+  heading.setAccessibilityHeading(true);heading.setPadding(dp(13),dp(16),dp(10),dp(5));panel.addView(heading);
  }
  private void settingsOptions(LinearLayout panel,View... controls){
-  LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
-  card.setBackground(EvaGlass.pane(this,16,false));card.setPadding(dp(7),dp(3),dp(7),dp(3));
-  for(View control:controls){control.setMinimumHeight(dp(48));card.addView(control,new LinearLayout.LayoutParams(-1,-2));}
-  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);panel.addView(card,lp);
+  for(View control:controls){
+   control.setMinimumHeight(dp(52));
+   control.setPaddingRelative(dp(13),control.getPaddingTop(),dp(13),control.getPaddingBottom());
+  }
+  settingsRow(panel,controls);
  }
  private void settingsRow(LinearLayout panel,View... items){
-  SettingsCards.Row row=new SettingsCards.Row(this,items);
-  LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
-  params.topMargin=dp(8);panel.addView(row,params);
+  for(View item:items){
+   LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+   params.topMargin=dp(2);panel.addView(item,params);
+  }
  }
  private void selectSettings(SettingsSection section){
   settingsSection=section;
   settingsHub.setVisibility(section==null?View.VISIBLE:View.GONE);
   for(var entry:settingsSections.entrySet())entry.getValue().setVisibility(entry.getKey()==section?View.VISIBLE:View.GONE);
   settingsTitle.setText(section==null?"Настройки":section.title);
+  if(section==null)refreshKeyboardShortcuts();
+  if(section==SettingsSection.MODELS&&chatModelButton!=null){
+   var installed=ChatStartup.installed(this);
+   settingsRowText(chatModelButton,"Модель для чата",installed==null?"Ни одной модели на телефоне":"На телефоне: "+installed.label);
+  }
   settingsNote.setVisibility(View.GONE);
   settingsPage.scrollTo(0,0);
   if(settingsOpen)settingsTitle.announceForAccessibility(settingsTitle.getText());
  }
+ private void openSettingsAnimated(){
+  if(settingsOpen||(deck!=null&&deck.changingScene()))return;
+  if(deck==null){showSettings(true);return;}
+  deck.exitScene(true,false,()->{showSettings(true);deck.enterScene(true);});
+ }
  private void backSettings(){
+  if(deck!=null&&deck.changingScene())return;
   if(settingsSection!=null){selectSettings(null);return;}
-  showSettings(false);
-  if(settingsFromChat){settingsFromChat=false;ShadowTabs.go(this,true,false);}
+  if(settingsFromChat){
+   if(deck==null){showSettings(false);settingsFromChat=false;ShadowTabs.returnFromSettings(this);}
+   else deck.exitScene(false,true,()->{
+    closeChatSettingsOnResume=true;
+    getIntent().removeExtra(ShadowTabs.FROM_CHAT_SETTINGS);
+    ShadowTabs.returnFromSettings(this);
+   });
+   return;
+  }
+  if(deck==null){showSettings(false);return;}
+  deck.exitScene(false,false,()->{showSettings(false);deck.enterScene(false);});
  }
  private void showSettings(boolean open){
   if(widgetDictationHint!=null)widgetDictationHint.setVisibility(View.GONE);
   if(open){closeOnline();closeWeather();}
   if(open&&current!=null){abandon();status.setText("Запись отменена.");}
   hideKeyboard();settingsOpen=open;
+  if(deck!=null)deck.setNavigationVisible(!open);
   settingsPage.setVisibility(open?View.VISIBLE:View.GONE);homePage.setVisibility(open?View.GONE:View.VISIBLE);
   controlsPage.setVisibility(!open&&splitHome?View.VISIBLE:View.GONE);
   composer.setVisibility(open?View.GONE:View.VISIBLE);
@@ -1254,7 +1424,7 @@ public class MainActivity extends Activity {
    }).show();
  }
 
- @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("firstModel",firstModel.name());if(importModel!=null)out.putString("importModel",importModel.name());out.putBoolean("settingsOpen",settingsOpen);out.putBoolean("firstSetupOpen",firstSetup!=null&&firstSetup.isShowing());if(settingsSection!=null)out.putString("settingsSection",settingsSection.name());}
+ @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("firstModel",firstModel.name());if(importModel!=null)out.putString("importModel",importModel.name());out.putBoolean("settingsOpen",settingsOpen&&!closeChatSettingsOnResume);out.putBoolean("firstSetupOpen",firstSetup!=null&&firstSetup.isShowing());if(settingsSection!=null)out.putString("settingsSection",settingsSection.name());}
  private void pinFairy(){
   var widgets=getSystemService(android.appwidget.AppWidgetManager.class);
   if(widgets!=null&&widgets.isRequestPinAppWidgetSupported()){
@@ -1770,6 +1940,7 @@ public class MainActivity extends Activity {
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);
+  if(DictationAppearance.onProfileResult(this,request,result,data))return;
   if(DictationDictionaryUi.result(this,request,result,data))return;
   if(request==ROLE){
    String note=result==RESULT_OK?"Тень Евы выбрана помощником по умолчанию.":"Помощник по умолчанию не изменён.";
@@ -1911,8 +2082,8 @@ public class MainActivity extends Activity {
  }
  private void resetMic(){face.listening(false);mic.idle();mic.setEnabled(modelReady());updateRecordingCancel(false);updateSendAction();}
  private void abandon(){pointer=-1;pressStarted=null;pressExisting=null;mic.setPressed(false);generation.incrementAndGet();Voice v=current;if(v!=null){v.abort=true;v.stop=true;current=null;}resetMic();}
- @Override protected void onResume(){super.onResume();refreshIdentity();active=true;refreshFirstSetup();if(onlinePanel!=null)onlinePanel.resumed();face.awake(true);if(voiceEnabled())ensureVoice();ui.removeCallbacks(monitor);ui.post(monitor);ui.post(this::tryWidgetAction);}
- @Override protected void onPause(){active=false;if(onlinePanel!=null)onlinePanel.paused();widgetAction=null;weatherTicket++;if(weatherLoading||weatherVoice!=null)closeWeather();if(voice!=null)voice.stop();face.awake(false);ui.removeCallbacks(monitor);boolean was=current!=null;abandon();if(widgetDraft!=null)widgetDraft.paused();if(was)status.setText("Запись прервана: окно было закрыто.");super.onPause();}
+ @Override protected void onResume(){super.onResume();if(closeChatSettingsOnResume){closeChatSettingsOnResume=false;settingsFromChat=false;showSettings(false);}if(deck!=null)deck.resumeMotion();dictationPrefs().registerOnSharedPreferenceChangeListener(quickSettingsListener);refreshKeyboardShortcuts();refreshIdentity();active=true;refreshFirstSetup();if(onlinePanel!=null)onlinePanel.resumed();face.awake(true);if(voiceEnabled())ensureVoice();ui.removeCallbacks(monitor);ui.post(monitor);ui.post(this::tryWidgetAction);}
+ @Override protected void onPause(){if(deck!=null)deck.pauseMotion();dictationPrefs().unregisterOnSharedPreferenceChangeListener(quickSettingsListener);active=false;if(onlinePanel!=null)onlinePanel.paused();widgetAction=null;weatherTicket++;if(weatherLoading||weatherVoice!=null)closeWeather();if(voice!=null)voice.stop();face.awake(false);ui.removeCallbacks(monitor);boolean was=current!=null;abandon();if(widgetDraft!=null)widgetDraft.paused();if(was)status.setText("Запись прервана: окно было закрыто.");super.onPause();}
  @Override protected void onDestroy(){if(firstSetup!=null)firstSetup.dismiss();if(onlinePanel!=null){onlinePanel.close();onlinePanel=null;}if(widgetDraft!=null){widgetDraft.close();widgetDraft=null;}io.execute(speech::close);io.shutdown();network.shutdownNow();if(voice!=null){voice.close();voice=null;}super.onDestroy();}
  private boolean safeStart(Intent i){try{startActivity(i);return true;}catch(ActivityNotFoundException|SecurityException ex){return false;}}
  private void deviceReply(String text){status.setText(text);}
