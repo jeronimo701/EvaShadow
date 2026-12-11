@@ -2,7 +2,7 @@
   "version": "2.0.4",
   "versionCode": 58,
   "files": {
-    ".gitattributes": "55957648ea195b5f9414c76bdcd7f7a33cde46ede5f8890d6a23b8fcaddc25b8",
+    ".gitattributes": "c9d2dd5e975e80a356682b17e9931df9d6a3000b833653e9287714c477c3efde",
     ".gitignore": "47a85cccc99492a0e7c5d47514d8bc22fd461e91ee53a4741bce3ce6cdfaf1c5",
     "app/build.gradle": "689e8e782f0e6aa3421cf8cb5736e4b333379e4218221609d4a58ee78972cef1",
     "app/libs/commons-compress-1.27.1.jar": "293d80f54b536b74095dcd7ea3cf0a29bbfc3402519281332495f4420d370d16",
