@@ -4,6 +4,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -12,7 +17,7 @@
 #include <vector>
 
 namespace {
-constexpr int API = 1;
+constexpr int API = 2;
 constexpr int CONTEXT = 1536, MAX_OUTPUT = 192, BATCH = 128;
 
 class Error final : public std::runtime_error {
@@ -22,6 +27,8 @@ public:
 
 struct Session {
     std::atomic<int64_t> cancelled{0};
+    std::unique_ptr<FILE, decltype(&fclose)> shared_file{nullptr, fclose};
+    struct stat identity{};
     std::unique_ptr<llama_model, decltype(&llama_model_free)> model{nullptr, llama_model_free};
     std::string path;
     bool stop(int64_t ticket) const { return cancelled.load(std::memory_order_relaxed) >= ticket; }
@@ -81,24 +88,56 @@ void decode(llama_context *context, llama_batch_ext *batch,
         throw Error("local inference failed");
 }
 
+bool same_file(const struct stat &a, const struct stat &b) {
+    return a.st_dev==b.st_dev && a.st_ino==b.st_ino && a.st_size==b.st_size
+        && a.st_mtim.tv_sec==b.st_mtim.tv_sec && a.st_mtim.tv_nsec==b.st_mtim.tv_nsec;
+}
+
+struct stat checked_file(int fd, int64_t expected) {
+    struct stat info{};
+    char magic[4];
+    int flags=fcntl(fd,F_GETFL);
+    if (fd<0 || expected<=0 || flags<0 || (flags&O_ACCMODE)!=O_RDONLY
+        || fstat(fd,&info)!=0 || !S_ISREG(info.st_mode) || info.st_size!=expected
+        || pread(fd,magic,sizeof(magic),0)!=sizeof(magic)
+        || std::memcmp(magic,"GGUF",sizeof(magic))!=0) throw Error("invalid shared model descriptor");
+    return info;
+}
+
 std::string generate(Session &session, int64_t ticket, const std::string &path,
-                     const std::string &prompt, int threads) {
+                     const std::string &prompt, int threads, int fd=-1, int64_t expected=0) {
     if (session.stop(ticket)) return {};
     Run run{session, ticket};
-    if (!session.model || session.path != path) {
+    struct stat info{};
+    if(fd>=0)info=checked_file(fd,expected);
+    bool same=fd>=0 ? session.shared_file&&same_file(session.identity,info)
+                    : !session.shared_file&&session.path==path;
+    if (!session.model || !same) {
         session.model.reset();
+        session.shared_file.reset();
         session.path.clear();
         auto params = llama_model_default_params();
         params.n_gpu_layers = 0;
         params.load_mode = LLAMA_LOAD_MODE_MMAP;
         params.progress_callback = allow_load;
         params.progress_callback_user_data = &run;
-        session.model.reset(llama_model_load_from_file(path.c_str(), params));
+        std::unique_ptr<FILE,decltype(&fclose)> lender(nullptr,fclose);
+        if(fd>=0){
+            int duplicate=fcntl(fd,F_DUPFD_CLOEXEC,0);
+            if(duplicate<0)throw Error("could not duplicate shared descriptor");
+            lender.reset(fdopen(duplicate,"rb"));
+            if(!lender){close(duplicate);throw Error("could not open shared descriptor");}
+            if(fseeko(lender.get(),0,SEEK_SET)!=0)throw Error("could not seek shared model");
+            session.model.reset(llama_model_load_from_file_ptr(lender.get(),params));
+        }else{
+            session.model.reset(llama_model_load_from_file(path.c_str(), params));
+        }
         if (!session.model) {
             if (session.stop(ticket)) return {};
             throw Error("verified model is not loadable");
         }
-        session.path = path;
+        if(fd>=0){session.shared_file=std::move(lender);session.identity=info;}
+        else session.path = path;
     }
     if (session.stop(ticket)) return {};
     const auto vocab = llama_model_get_vocab(session.model.get());
@@ -192,5 +231,20 @@ extern "C" JNIEXPORT jbyteArray JNICALL EVA_JNI(nativeAnswer)(JNIEnv *env, jclas
         fail(env, error.what()); return nullptr;
     } catch (...) {
         fail(env, "local engine rejected the request"); return nullptr;
+    }
+}
+
+
+extern "C" JNIEXPORT jbyteArray JNICALL EVA_JNI(nativeAnswerShared)(JNIEnv *env, jclass, jlong handle,
+                                                 jlong ticket, jint fd, jlong expected, jbyteArray prompt,
+                                                 jint threads) {
+    try {
+        auto *session = reinterpret_cast<Session *>(handle);
+        if (!session || ticket <= 0 || fd < 0) throw Error("local session unavailable");
+        return to_bytes(env, generate(*session, ticket, {}, from_bytes(env, prompt, 16384), threads, fd, expected));
+    } catch (const Error &error) {
+        fail(env, error.what()); return nullptr;
+    } catch (...) {
+        fail(env, "local engine rejected shared model"); return nullptr;
     }
 }

@@ -41,38 +41,44 @@ final class ShadowTabs {
         }
     }
     static final String TAB_MOTION="ru.nanospora.evashadow2.tabMotion";
+    static final String TAB_SWIPE="ru.nanospora.evashadow2.tabSwipe";
     enum Motion {
         EDGE("Из-за края","Задняя вкладка разворачивается поверх передней"),
         DESKTOPS("Рабочие столы","Карточки сдвигаются, как страницы лаунчера"),
         SOFT("Мягкая смена","Лёгкое уменьшение и проявление без сдвига"),
-        FLIP("Переворот 180°","Обе карточки поднимаются и переворачиваются вместе"),
-        FLIP_REVERSE("Переворот 180°: обратно","Та же анимация в противоположную сторону");
-        boolean isFlip(){return this==FLIP||this==FLIP_REVERSE;}
-        int flipSign(){return this==FLIP_REVERSE?-1:1;}
+        FLIP("Переворот 180°","Тап по нижней карточке и свайп вращают её в разные стороны");
+        boolean isFlip(){return this==FLIP;}
         final String title, description;
         Motion(String title,String description){this.title=title;this.description=description;}
     }
     static Motion motion(Context c){
         String value=c.getSharedPreferences("shadow_app_appearance",0).getString("tabMotion","EDGE");
+        if("FLIP_REVERSE".equals(value))return Motion.FLIP; // Existing selection migrates on read.
         try{return Motion.valueOf(value);}catch(IllegalArgumentException e){return Motion.EDGE;}
     }
     static void select(Context c,Motion value){
         c.getSharedPreferences("shadow_app_appearance",0).edit().putString("tabMotion",value.name()).apply();
     }
+    static int flipDirection(boolean towardChat,boolean swipe){
+        return (towardChat?1:-1)*(swipe?-1:1);
+    }
     static void go(Activity a,boolean chat,boolean settings){
+        go(a,chat,settings,false);
+    }
+    static void go(Activity a,boolean chat,boolean settings,boolean swipe){
         if(a.isFinishing()||a.isDestroyed())return;
         Intent intent=new Intent(a,chat?OfflineChatActivity.class:MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         if(settings)intent.putExtra(FROM_CHAT_SETTINGS,true);
         intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
-        if(!settings)intent.putExtra(TAB_MOTION,true);
+        if(!settings)intent.putExtra(TAB_MOTION,true).putExtra(TAB_SWIPE,swipe);
         View content=a.findViewById(android.R.id.content);
         ShadowDeck deck=content instanceof android.view.ViewGroup group&&group.getChildCount()>0
                 &&group.getChildAt(0) instanceof ShadowDeck d?d:null;
         Runnable launch=()->start(a,intent);
         if(deck!=null&&ValueAnimator.areAnimatorsEnabled()){
             if(settings)deck.exitScene(true,true,launch);
-            else deck.exitTab(motion(a),chat,launch);
+            else deck.exitTab(motion(a),chat,swipe,launch);
         }else launch.run();
     }
     static int dp(Activity a,int n){return Math.round(a.getResources().getDisplayMetrics().density*n);}

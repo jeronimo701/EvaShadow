@@ -70,7 +70,7 @@ final class DictationTranslation {
             try (var engine = new OfflineLlm()) {
                 running.set(engine);
                 if (!complete.get()) {
-                    String translated = engine.rewrite(models.path(model), TICKET,
+                    String translated = engine.rewrite(models.source(model), TICKET,
                             policy(direction), example(direction), original);
                     result = evaluate(direction, original, translated);
                 }

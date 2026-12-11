@@ -58,11 +58,29 @@ final class LocalSpeech {
  static boolean bundled(Model m){return BuildConfig.BUNDLED_GIGA4&&m==Model.GIGA4;}
  private final String apkPath;
  private final File root;
+ private final Context app;
+ private boolean loadedFromBag;
+ private Model failedShared;
+ private long retrySharedAt;
  private Model loaded;
  private OfflineRecognizer engine;
- LocalSpeech(Context c){root=c.getNoBackupFilesDir();apkPath=c.getApplicationInfo().sourceDir;}
+ LocalSpeech(Context c){app=c.getApplicationContext();root=c.getNoBackupFilesDir();apkPath=c.getApplicationInfo().sourceDir;}
  private File dir(Model m){return new File(root,m.dir);}
- boolean ready(Model m){return bundled(m)||installed(m);}
+ boolean loadedFromBag(){return engine!=null&&loadedFromBag;}
+ boolean ready(Model m){return sharedReady(m)||localReady(m);}
+ boolean sharedReady(Model m){return m!=null&&EvaBagModels.ready(app,true).contains(m.dir);}
+ Model bagDefault(){
+  var ready=EvaBagModels.ready(app,true);
+  for(var m:ModelOnboarding.CATALOG)if(ready.contains(m.dir))return m;
+  return null;
+ }
+ Model nearestModel(String saved){
+  Model explicit=ModelOnboarding.read(saved);
+  if(explicit!=null)return explicit;
+  var shared=bagDefault();
+  return shared==null?defaultModel():shared;
+ }
+ boolean localReady(Model m){return m!=null&&(bundled(m)||installed(m));}
  private boolean installed(Model m){
   if(!new File(dir(m),"ready").isFile())return false;
   for(int i=0;i<m.names.length;i++)if(file(m,i).length()!=m.sizes[i])return false;
@@ -70,7 +88,7 @@ final class LocalSpeech {
  }
  private File file(Model m,int i){return new File(dir(m),m.names[i]);}
  synchronized void install(Context c,Uri tree,Model m)throws Exception {
-  if(ready(m))return;
+  if(localReady(m))return;
   File dir=dir(m);
   if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Не удалось создать папку");
   var resolver=c.getContentResolver();
@@ -95,11 +113,11 @@ final class LocalSpeech {
     java.nio.file.Files.move(tmp.toPath(),file(m,i).toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
    }finally{if(tmp.isFile())tmp.delete();}
   }
-  if(!new File(dir,"ready").createNewFile()&&!ready(m))throw new IOException("Не удалось сохранить модель");
+  if(!new File(dir,"ready").createNewFile()&&!localReady(m))throw new IOException("Не удалось сохранить модель");
  }
  /** Model blobs come only from the pinned release. Archive names never become output paths. */
  synchronized void installArchive(Context c,Uri uri,Model m)throws Exception {
-  if(ready(m))return;
+  if(localReady(m))return;
   File dir=dir(m);if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Не удалось создать папку модели.");
   File archive=new File(dir,"verified-archive.part");
   try{
@@ -182,24 +200,50 @@ final class LocalSpeech {
  private static String hex(byte[] b){StringBuilder s=new StringBuilder();for(byte v:b){s.append(Character.forDigit((v>>>4)&15,16));s.append(Character.forDigit(v&15,16));}return s.toString();}
  String decode(Model m,float[] audio){return decodeDetailed(m,audio).getText().trim();}
  void prepare(Model m){
-  prepareBundled(m);
-  if(!ready(m))throw new IllegalStateException("Нет модели "+m.label);
-  if(engine==null||loaded!=m){
-   close();
-   var model=new OfflineModelConfig();
-   if(m==Model.GIGA||m==Model.GIGA4){
-    model.getNemo().setModel(file(m,0).getAbsolutePath());model.setModelType("nemo_ctc");
-   }else if(m==Model.GIGA_PUNCT){
-    var t=model.getTransducer();
-    t.setEncoder(file(m,0).getAbsolutePath());t.setDecoder(file(m,1).getAbsolutePath());t.setJoiner(file(m,2).getAbsolutePath());
-    model.setModelType("nemo_transducer");
-   }else{
-    var w=model.getWhisper();w.setEncoder(file(m,0).getAbsolutePath());w.setDecoder(file(m,1).getAbsolutePath());w.setLanguage("ru");w.setTask("transcribe");model.setModelType("whisper");
+  boolean shared=sharedReady(m)&&!(failedShared==m&&android.os.SystemClock.elapsedRealtime()<retrySharedAt&&localReady(m));
+  if(engine!=null&&loaded==m&&loadedFromBag==shared)return;
+  close();
+  if(shared){
+   var parts=new java.util.ArrayList<android.os.ParcelFileDescriptor>();
+   try{
+    if(app.getCacheDir().getUsableSpace()<m.installedSize()+32L*1024*1024)throw new IOException("Not enough temporary model space");
+    String[] paths=new String[m.names.length];
+    for(int i=0;i<m.names.length;i++){
+     var fd=EvaBagModels.stageSpeech(app,m.dir,m.names[i],m.sizes[i],m.hashes[i]);
+     parts.add(fd);paths[i]="/proc/self/fd/"+fd.getFd();
+    }
+    initialize(m,paths,true);
+    failedShared=null;
+    return;
+   }catch(IOException|RuntimeException|LinkageError e){
+    close();
+    if(!localReady(m))throw new IllegalStateException("Модель из Мешочка недоступна.",e);
+    failedShared=m;retrySharedAt=android.os.SystemClock.elapsedRealtime()+30_000;
+   }finally{
+    for(var fd:parts)try{fd.close();}catch(IOException ignored){}
    }
-   model.setTokens(file(m,m.names.length-1).getAbsolutePath());model.setProvider("cpu");model.setNumThreads(3);
-   var config=new OfflineRecognizerConfig();config.setModelConfig(model);config.setFeatConfig(new FeatureConfig(RATE,m.features,0f));config.setDecodingMethod("greedy_search");
-   engine=new OfflineRecognizer(null,config);loaded=m;
   }
+  prepareBundled(m);
+  if(!localReady(m))throw new IllegalStateException("Нет модели "+m.label);
+  String[] paths=new String[m.names.length];
+  for(int i=0;i<paths.length;i++)paths[i]=file(m,i).getAbsolutePath();
+  initialize(m,paths,false);
+ }
+ private void initialize(Model m,String[] paths,boolean shared){
+  var model=new OfflineModelConfig();
+  if(m==Model.GIGA||m==Model.GIGA4){
+   model.getNemo().setModel(paths[0]);model.setModelType("nemo_ctc");
+  }else if(m==Model.GIGA_PUNCT){
+   var t=model.getTransducer();
+   t.setEncoder(paths[0]);t.setDecoder(paths[1]);t.setJoiner(paths[2]);model.setModelType("nemo_transducer");
+  }else{
+   var w=model.getWhisper();
+   w.setEncoder(paths[0]);w.setDecoder(paths[1]);w.setLanguage("ru");w.setTask("transcribe");model.setModelType("whisper");
+  }
+  model.setTokens(paths[paths.length-1]);model.setProvider("cpu");model.setNumThreads(3);
+  var config=new OfflineRecognizerConfig();config.setModelConfig(model);
+  config.setFeatConfig(new FeatureConfig(RATE,m.features,0f));config.setDecodingMethod("greedy_search");
+  engine=new OfflineRecognizer(null,config);loaded=m;loadedFromBag=shared;
  }
  OfflineRecognizerResult decodeDetailed(Model m,float[] audio){
   prepare(m);

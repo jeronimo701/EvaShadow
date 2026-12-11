@@ -1932,8 +1932,8 @@ public final class DictationOverlayService extends AccessibilityService {
             note("Выдай доступ к микрофону в настройках диктовки Тени.");return;
         }
         LocalSpeech.Model model;
-        try{model=LocalSpeech.Model.valueOf(prefs.getString("engine",LocalSpeech.defaultModel().name()));}
-        catch(IllegalArgumentException ex){model=LocalSpeech.defaultModel();}
+        try{model=new LocalSpeech(this).nearestModel(prefs.getString("engine",null));}
+            catch(ClassCastException ex){model=new LocalSpeech(this).nearestModel(null);}
         LocalSpeech probe=new LocalSpeech(this);
         if(!probe.ready(model)){note("Сначала загрузи модель речи в Тени Евы.");return;}
         discardRevision();revisionFailed=false;
@@ -1982,8 +1982,8 @@ public final class DictationOverlayService extends AccessibilityService {
             if(hold&&(released||!down)){abort(true);return;}
             if(usedBridge&&++restorationChecks<5){waitForRestoredTarget(id);return;}
             LocalSpeech.Model model;
-            try{model=LocalSpeech.Model.valueOf(prefs.getString("engine",LocalSpeech.defaultModel().name()));}
-            catch(IllegalArgumentException ex){model=LocalSpeech.defaultModel();}
+            try{model=new LocalSpeech(this).nearestModel(prefs.getString("engine",null));}
+            catch(ClassCastException ex){model=new LocalSpeech(this).nearestModel(null);}
             var stopPolicy=DictationStopSettings.load(prefs);
             expert=DictationExpertSettings.load(this);
             lastTake.reset();keepTake=DictationFeedback.keepLast(prefs);

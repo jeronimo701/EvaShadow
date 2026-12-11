@@ -115,7 +115,7 @@ final class ShadowDeck extends FrameLayout {
     void resumeMotion(){if(handingOff)resetTab();}
     void pauseMotion(){if(!handingOff)resetTab();}
     boolean changingScene(){return sceneMoving||tabLeaving;}
-    void exitTab(ShadowTabs.Motion motion,boolean towardChat,Runnable launch){
+    void exitTab(ShadowTabs.Motion motion,boolean towardChat,boolean swipe,Runnable launch){
         if(tabLeaving)return;
         if(!navigation||!isShown()){launch.run();return;}
         resetTab();
@@ -129,7 +129,7 @@ final class ShadowDeck extends FrameLayout {
                 new android.view.animation.PathInterpolator(.40f,0,.70f,.62f):ShadowTabs.curve());
         tabAnimator.addUpdateListener(a->{
             float t=(float)a.getAnimatedValue();
-            if(motion.isFlip()){flipFrame(side*motion.flipSign(),t);return;}
+            if(motion.isFlip()){flipFrame(ShadowTabs.flipDirection(towardChat,swipe),t);return;}
             header.setAlpha(1-.90f*t);edge.setAlpha(1-.93f*t);
             card.setAlpha(1-.94f*t);
             if(motion==ShadowTabs.Motion.EDGE){
@@ -147,7 +147,7 @@ final class ShadowDeck extends FrameLayout {
         });
         tabAnimator.start();
     }
-    void enterTab(){
+    void enterTab(boolean swipe){
         resetTab();
         if(!navigation||!android.animation.ValueAnimator.areAnimatorsEnabled())return;
         var form=ShadowTabs.motion(getContext());
@@ -158,12 +158,12 @@ final class ShadowDeck extends FrameLayout {
                 getViewTreeObserver().removeOnPreDrawListener(this);
                 if(!navigation||tabLeaving||card.getAlpha()!=0)return true;
                 if(card.getWidth()==0){resetTab();return true;}
-                startEntry(form);
+                startEntry(form,swipe);
                 return true;
             }
         });
     }
-    private void startEntry(ShadowTabs.Motion form){
+    private void startEntry(ShadowTabs.Motion form,boolean swipe){
         final int side=chat?1:-1, width=card.getWidth();
 
 
@@ -171,7 +171,7 @@ final class ShadowDeck extends FrameLayout {
         java.util.function.Consumer<Float> frame=t->{
             float rest=1-t;
             if(form.isFlip()){
-                card.setAlpha(1);edge.setAlpha(1);flipFrame(-side*form.flipSign(),rest);return;
+                card.setAlpha(1);edge.setAlpha(1);flipFrame(-ShadowTabs.flipDirection(chat,swipe),rest);return;
             }
             card.setAlpha(.06f+.94f*t);edge.setAlpha(.07f+.93f*t);header.setAlpha(.10f+.90f*t);
             if(form==ShadowTabs.Motion.EDGE){

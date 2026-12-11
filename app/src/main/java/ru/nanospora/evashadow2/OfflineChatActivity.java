@@ -51,7 +51,8 @@ public final class OfflineChatActivity extends Activity {
     private long running;
     private String stoppedCaption;
     private EditText draft;
-    private Button chooseModel, install, delete, send, stop, reset, importModel, settingsMenu, setupModel;
+    private Button chooseModel, install, delete, stop, reset, importModel, settingsMenu, setupModel;
+    private android.widget.ImageButton send;
     private LinearLayout modelPanel;
     private boolean menuOpen;
     private DictationSession dictation;
@@ -61,6 +62,12 @@ public final class OfflineChatActivity extends Activity {
     private String pendingVoiceQuestion;
     private boolean voiceSendRequested;
     private ScrollView scroll;
+    private FrameLayout conversation;
+    private LinearLayout dock;
+    private ShadowFlex chatFlex;
+    private ShadowFlex.Fold chatFold;
+    private boolean splitChat;
+    private final Runnable chatFlexLayout=this::layoutChatFlex;
     private LinearLayout transcript;
     private TextView status;
     private EvaChatAvatar avatar;
@@ -152,7 +159,7 @@ public final class OfflineChatActivity extends Activity {
         root.addView(setupModel,new LinearLayout.LayoutParams(-1,dp(48)));
         root.addView(status,new LinearLayout.LayoutParams(-1,-2));
 
-        FrameLayout conversation=new FrameLayout(this);
+        conversation=new FrameLayout(this);
         root.addView(conversation,new LinearLayout.LayoutParams(-1,0,1));
         scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);
         scroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
@@ -160,11 +167,11 @@ public final class OfflineChatActivity extends Activity {
         transcript=column();transcript.setPadding(0,dp(6),0,dp(6));
         scroll.addView(transcript,new ScrollView.LayoutParams(-1,-2));
         conversation.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
-        LinearLayout dock=column();dock.setBackground(EvaGlass.dockFade());
+        dock=column();dock.setBackground(EvaGlass.dockFade());
         dock.setPadding(0,dp(11),0,0);
         conversation.addView(dock,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         dock.addOnLayoutChangeListener((view,l,top,r,b,ol,ot,or,ob)->{
-            int space=Math.max(0,b-top)+dp(5);
+            int space=splitChat?0:Math.max(0,b-top)+dp(5);
             if(scroll.getPaddingBottom()==space)return;
             boolean pinned=!scroll.canScrollVertically(1);
             scroll.setPadding(0,0,0,space);
@@ -193,11 +200,18 @@ public final class OfflineChatActivity extends Activity {
         var micLayout=new LinearLayout.LayoutParams(dp(72),dp(48));
         micLayout.setMargins(dp(2),0,dp(6),0);
         compose.addView(mic,micLayout);
-        send=button("Ответить",this::send);
+        send=new android.widget.ImageButton(this);
+        send.setImageResource(R.drawable.ic_chat_send);
+        send.setColorFilter(FG);
+        send.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        send.setPadding(0,0,0,0);
+        send.setContentDescription("Отправить");
+        send.setTooltipText("Отправить");
+        send.setOnClickListener(v->send());
         stop=button("Стоп",this::stop);
         send.setBackground(EvaGlass.tile(this,24,false));
         stop.setBackground(EvaGlass.tile(this,24,false));
-        compose.addView(send,new LinearLayout.LayoutParams(-2,dp(48)));
+        compose.addView(send,new LinearLayout.LayoutParams(dp(48),dp(48)));
         compose.addView(stop,new LinearLayout.LayoutParams(-2,dp(48)));
         dock.addView(compose,new LinearLayout.LayoutParams(-1,-2));
         root.setFocusableInTouchMode(true);
@@ -209,6 +223,65 @@ public final class OfflineChatActivity extends Activity {
         if(modelOnly){conversation.setVisibility(View.GONE);setMenuOpen(true);}
         refresh();
         status.setText(idleCaption());
+        if(!modelOnly){
+            chatFlex=new ShadowFlex(this,feature->{chatFold=feature;queueChatFlex();});
+            conversation.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+                if(l!=ol||t!=ot||r!=or||b!=ob)queueChatFlex();
+            });
+        }
+    }
+
+    @Override protected void onStart(){
+        super.onStart();
+        if(chatFlex!=null){chatFlex.start();queueChatFlex();}
+    }
+
+    @Override protected void onStop(){
+        if(chatFlex!=null){chatFlex.stop();conversation.removeCallbacks(chatFlexLayout);}
+        super.onStop();
+    }
+
+    private void queueChatFlex(){
+        conversation.removeCallbacks(chatFlexLayout);
+        conversation.post(chatFlexLayout);
+    }
+
+    private void layoutChatFlex(){
+        if(conversation.getWidth()<=0||conversation.getHeight()<=0)return;
+        var prefs=getSharedPreferences("MainActivity",MODE_PRIVATE);
+        ShadowFlex.Mode mode;
+        try{mode=ShadowFlex.Mode.valueOf(prefs.getString("flexMode","AUTO"));}
+        catch(IllegalArgumentException|ClassCastException ignored){mode=ShadowFlex.Mode.AUTO;}
+        var insets=conversation.getRootWindowInsets();
+        boolean ime=insets!=null&&insets.isVisible(android.view.WindowInsets.Type.ime());
+        int[] origin=new int[2];conversation.getLocationInWindow(origin);
+        var panes=ime?null:ShadowFlex.panes(mode,chatFold,origin[0],origin[1],
+            conversation.getWidth(),conversation.getHeight(),dp(12),dp(160));
+        boolean pinned=!scroll.canScrollVertically(1);
+        splitChat=panes!=null;
+        if(splitChat){
+            placeChatPane(scroll,panes.first,false);
+            placeChatPane(dock,panes.second,true);
+        }else{
+            placeChatPane(scroll,null,false);
+            placeChatPane(dock,null,true);
+        }
+        int reserve=splitChat?0:dock.getHeight()+dp(5);
+        if(scroll.getPaddingBottom()!=reserve)scroll.setPadding(0,0,0,reserve);
+        if(pinned)scroll.post(()->scroll.smoothScrollTo(0,transcript.getHeight()));
+    }
+
+    private void placeChatPane(View view,android.graphics.Rect pane,boolean composer){
+        int width=pane==null?-1:pane.width(),height=composer?-2:pane==null?-1:pane.height();
+        int left=pane==null?0:pane.left, top=pane==null||composer?0:pane.top;
+        int bottom=pane==null||!composer?0:conversation.getHeight()-pane.bottom;
+        int gravity=Gravity.LEFT|(composer?Gravity.BOTTOM:Gravity.TOP);
+        FrameLayout.LayoutParams current=(FrameLayout.LayoutParams)view.getLayoutParams();
+        if(current.width==width&&current.height==height&&current.leftMargin==left&&
+           current.topMargin==top&&current.bottomMargin==bottom&&current.gravity==gravity)return;
+        var next=new FrameLayout.LayoutParams(width,height,gravity);
+        next.leftMargin=left;next.topMargin=top;next.bottomMargin=bottom;
+        view.setLayoutParams(next);
     }
 
     private void toggleDictation() {
@@ -223,6 +296,7 @@ public final class OfflineChatActivity extends Activity {
         String selected;
         try { selected=prefs.getString("engine",null); } catch (ClassCastException invalid) { selected=null; }
         var model=ModelOnboarding.active(selected,selected,LocalSpeech.bundled(ModelOnboarding.RECOMMENDED),speech::ready);
+        if(model==null)model=speech.bagDefault();
         if (model==null || !speech.ready(model)) {
             status.setText("Для диктовки сначала установи модель речи на главном экране.");
             return;
@@ -292,7 +366,7 @@ public final class OfflineChatActivity extends Activity {
     private void receiveDeckMotion(Intent intent){
         if(deck==null)return;
         if(intent.getBooleanExtra(ShadowTabs.FROM_SETTINGS,false))deck.enterScene(false);
-        else if(intent.getBooleanExtra(ShadowTabs.TAB_MOTION,false))deck.enterTab();
+        else if(intent.getBooleanExtra(ShadowTabs.TAB_MOTION,false))deck.enterTab(intent.getBooleanExtra(ShadowTabs.TAB_SWIPE,false));
     }
 
     @Override protected void onResume(){
@@ -336,7 +410,7 @@ public final class OfflineChatActivity extends Activity {
             var cancel=android.view.MotionEvent.obtain(event);
             cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
             super.dispatchTouchEvent(cancel);cancel.recycle();
-            ShadowTabs.go(this,false,false);return true;
+            ShadowTabs.go(this,false,false,true);return true;
         }
         return super.dispatchTouchEvent(event);
     }
@@ -425,7 +499,7 @@ public final class OfflineChatActivity extends Activity {
         var preferred=recommendation(phone);
         var catalog=new ArrayList<CommandAppDialog.Choice>();
         for(var item:OfflineLlmModels.DISPLAY_ORDER){
-            String state=models.present(item)?" · установлена":models.hasSpace(item)?"":" · не хватает места";
+            String state=models.sharedPresent(item)?" · из Мешочка Евы":models.localPresent(item)?" · установлена":models.hasSpace(item)?"":" · не хватает места";
             catalog.add(new CommandAppDialog.Choice(item.label+(item==preferred?" · советую":""),
                     useCase(item)+state,item==chosen,()->{
                 chosen=item;
@@ -530,7 +604,7 @@ public final class OfflineChatActivity extends Activity {
     }
 
     private void confirmRemove() {
-        if(running!=0||!models.present(chosen))return;
+        if(running!=0||!models.localPresent(chosen))return;
         final var selected=chosen;
         CommandAppDialog.show(this,"Удалить модель?",selected.label+" · настройки диктовки и библиотека не изменятся.",List.of(),
                 new CommandAppDialog.Action("Удалить",true,()->{
@@ -658,8 +732,8 @@ public final class OfflineChatActivity extends Activity {
                 }
                 List<String> facts=sources==null?chatMemory.relevant(question):List.of();
                 if(stopped(ticket)){finishJob(ticket,()->{});return;}
-                String answer=sources==null?engine.answerWithMemory(models.path(selected),ticket,context,question,selected.liquid(),facts,personaStyle):
-                        engine.answerFromSources(models.path(selected),ticket,sourceQuestion,sources.excerpts(),selected.liquid(),personaStyle);
+                String answer=sources==null?engine.answerWithMemory(models.source(selected),ticket,context,question,selected.liquid(),facts,personaStyle):
+                        engine.answerFromSources(models.source(selected),ticket,sourceQuestion,sources.excerpts(),selected.liquid(),personaStyle);
                 finishJob(ticket,()->{
                     if(answer.isEmpty()){finishReply(ticket,"Модель не вернула ответа. Попробуй переформулировать.",true);status.setText(idleCaption());react(EvaChatAvatar.Mood.SORRY);return;}
                     // Do not feed injected personal facts back into unrelated prompts as chat history.
@@ -731,7 +805,7 @@ public final class OfflineChatActivity extends Activity {
                 if(stopped(ticket)){finishJob(ticket,()->{});return;}
                 if(engine==null)engine=new OfflineLlm();
                 if(stopped(ticket)){finishJob(ticket,()->{});return;}
-                String output=ChatMemoryText.clean(engine.summarizeMemory(models.path(selected),ticket,recent,selected.liquid()));
+                String output=ChatMemoryText.clean(engine.summarizeMemory(models.source(selected),ticket,recent,selected.liquid()));
                 finishJob(ticket,()->{
                     boolean usable=!output.isBlank()&&output.length()<=ChatMemoryText.MAX_FACT
                             &&!output.toUpperCase(java.util.Locale.ROOT).startsWith("НЕТ_ФАКТОВ")&&!output.contains("<|");
@@ -928,11 +1002,12 @@ public final class OfflineChatActivity extends Activity {
 
     private void refresh() {
         boolean idle=running==0&&!dictating, available=OfflineLlm.available(), present=models.present(chosen);
+        if(chatFlex!=null)queueChatFlex();
         setupModel.setVisibility(!menuOpen&&!present?View.VISIBLE:View.GONE);setupModel.setEnabled(idle&&available);chooseModel.setText(chosen.label+"   ▾");chooseModel.setEnabled(idle);
         install.setVisibility(present?View.GONE:View.VISIBLE);
         install.setEnabled(idle&&available&&!present);
         importModel.setVisibility(present?View.GONE:View.VISIBLE);importModel.setEnabled(idle&&available&&!present);
-        delete.setVisibility(present?View.VISIBLE:View.GONE);delete.setEnabled(idle&&present);
+        delete.setVisibility(models.localPresent(chosen)?View.VISIBLE:View.GONE);delete.setEnabled(idle&&models.localPresent(chosen));
         send.setVisibility(idle?View.VISIBLE:View.GONE);send.setEnabled(idle);
         mic.setEnabled(running==0&&micState!=DictationSession.State.FINALIZING);
         stop.setVisibility(running==0?View.GONE:View.VISIBLE);stop.setEnabled(running!=0&&cancelled.get()<running);

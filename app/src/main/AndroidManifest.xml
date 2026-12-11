@@ -15,9 +15,13 @@
  <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
  <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
  <permission android:name="${applicationId}.permission.NOTE_RECOGNITION" android:protectionLevel="signature"/>
+ <permission android:name="${applicationId}.permission.KEYBOARD_MODELS" android:protectionLevel="signature"/>
  <uses-permission android:name="ru.nanospora.evashadow.notebook.permission.QUICK_NOTE"/>
  <uses-permission android:name="ru.nanospora.evashadow.notebook.debug.permission.QUICK_NOTE"/>
+ <uses-permission android:name="ru.nanospora.evabag.permission.READ_MODELS"/>
  <queries>
+  <package android:name="ru.nanospora.evabag"/>
+  <package android:name="ru.nanospora.fairykeyboard"/>
   <package android:name="ru.nanospora.evashadow.notebook"/>
   <package android:name="ru.nanospora.evashadow.notebook.debug"/>
   <intent><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https"/></intent>
@@ -87,6 +91,8 @@
   </service>
 
   <service android:name=".NoteRecognitionService" android:exported="true" android:permission="${applicationId}.permission.NOTE_RECOGNITION" />
+  <activity android:name=".KeyboardModelSettingsActivity" android:exported="true" android:permission="${applicationId}.permission.KEYBOARD_MODELS" android:excludeFromRecents="true" android:noHistory="true"/>
+  <service android:name=".KeyboardModelService" android:exported="true" android:permission="${applicationId}.permission.KEYBOARD_MODELS"/>
   <service android:name=".DictationMicService" android:foregroundServiceType="microphone" android:exported="false"/>
   <service android:name=".PersonalIndexService" android:foregroundServiceType="dataSync" android:exported="false"/>
   <activity android:name=".DictationMicActivity" android:theme="@style/ShadowDictationBridge"

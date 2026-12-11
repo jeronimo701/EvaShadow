@@ -51,18 +51,30 @@ final class OfflineLlmModels {
     }
     static final long DISK_RESERVE=32L*1024*1024;
     static final Model[] DISPLAY_ORDER={Model.LFM_350M,Model.QWEN_08B,Model.LFM_12B,Model.QWEN_2B,Model.QWEN_4B};
+    private final Context app;
     private final File storage,folder;
-    OfflineLlmModels(Context context) { storage=context.getNoBackupFilesDir();folder = new File(storage,"offline-llm"); }
+    OfflineLlmModels(Context context) { app=context.getApplicationContext();storage=context.getNoBackupFilesDir();folder = new File(storage,"offline-llm"); }
     long usableSpace() {return storage.getUsableSpace();}
     boolean hasSpace(Model m) {return usableSpace()>=m.bytes+DISK_RESERVE;}
     File path(Model m) { return new File(folder,m.revision+"-"+m.artifact); }
-    boolean present(Model m) { File f=path(m);return f.isFile()&&f.length()==m.bytes; }
+    private static String bagId(Model m){return switch(m){
+        case LFM_350M->"lfm-350m";case LFM_12B->"lfm-12b";case QWEN_4B->"qwen-4b";
+        case QWEN_2B->"qwen-2b";case QWEN_08B->"qwen-08b";
+    };}
+    boolean present(Model m) {return sharedPresent(m)||localPresent(m);}
+    boolean localPresent(Model m) {File f=path(m);return f.isFile()&&f.length()==m.bytes;}
+    boolean sharedPresent(Model m){return OfflineLlm.sharedAvailable()&&EvaBagModels.ready(app,false).contains(bagId(m));}
+    record Source(Context app,String id,String part,long bytes,File local){
+       android.os.ParcelFileDescriptor openShared()throws IOException{return EvaBagModels.open(app,id,part,bytes);}
+       boolean hasLocal(){return local.isFile()&&local.length()==bytes;}
+    }
+    Source source(Model m){return new Source(app,bagId(m),m.artifact,m.bytes,path(m));}
 
     void remove(Model m) throws IOException { Files.deleteIfExists(path(m).toPath()); }
 
     void download(Model m, BooleanSupplier stopped, IntConsumer progress) throws IOException {
         if(!OfflineLlm.available())throw new IOException("native runtime unavailable");
-        if(present(m))return;
+        if(localPresent(m))return;
         if(!hasSpace(m))throw new IOException("not enough disk space");
         HttpsURLConnection connection=connect(m.url(),stopped);
         try (InputStream source=connection.getInputStream()) { install(m,source,stopped,progress); }
@@ -73,7 +85,7 @@ final class OfflineLlmModels {
     synchronized void install(Model m,InputStream source,BooleanSupplier stopped,IntConsumer progress) throws IOException {
         if(!OfflineLlm.available())throw new IOException("native runtime unavailable");
         if(source==null)throw new IOException("unreadable model source");
-        if(present(m))return;
+        if(localPresent(m))return;
         if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("model folder unavailable");
         if(folder.getUsableSpace()<m.bytes+DISK_RESERVE)throw new IOException("not enough disk space");
         var temporary=Files.createTempFile(folder.toPath(),"model-",".part");

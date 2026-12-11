@@ -81,7 +81,7 @@ final class DictationPolish {
         var store=new OfflineLlmModels(a);
         var choices=new ArrayList<CommandAppDialog.Choice>();
         for(var model:new OfflineLlmModels.Model[]{OfflineLlmModels.Model.QWEN_08B,OfflineLlmModels.Model.QWEN_2B}){
-            String detail=store.present(model)?"Уже на телефоне.":"Файл ещё не скачан.";
+            String detail=store.sharedPresent(model)?"Готова в Мешочке Евы.":store.localPresent(model)?"Уже на телефоне.":"Файл ещё не скачан.";
             detail+=model==OfflineLlmModels.Model.QWEN_2B?" Дольше и требует больше свободной памяти.":" По умолчанию, обычно быстрее.";
             choices.add(new CommandAppDialog.Choice(editorModelLabel(model),detail,model==editorModel(a),()->{
                 selectEditorModel(a,model);
@@ -275,7 +275,7 @@ final class DictationPolish {
             try(var engine=new OfflineLlm()){
                 running.set(engine);
                 if(!finished.get())
-                    result=evaluate(original,engine.rewrite(models.path(model),1,system(c,mode),example(mode),original),mode);
+                    result=evaluate(original,engine.rewrite(models.source(model),1,system(c,mode),example(mode),original),mode);
             }catch(Exception|LinkageError ignored){/* Never log input or model output. */}
             finally{running.set(null);BUSY.set(false);}
             PreviewResult value=result.changed()||localResult==null?result:localResult;

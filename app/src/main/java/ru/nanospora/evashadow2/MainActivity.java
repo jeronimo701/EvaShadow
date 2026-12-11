@@ -131,6 +131,7 @@ public class MainActivity extends Activity {
   LocalSpeech.Model activeModel=storedActiveModel();
   activeModelSelected=activeModel!=null;
   if(activeModelSelected){chosen=activeModel;persistActiveModel(chosen);}
+  else{var fromBag=speech.bagDefault();if(fromBag!=null){chosen=fromBag;activeModelSelected=true;}}
   firstModel=ModelOnboarding.initialChoice(b==null?null:ModelOnboarding.read(b.getString("firstModel")),speech::ready);
   if(b!=null)importModel=ModelOnboarding.read(b.getString("importModel"));
   getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
@@ -261,6 +262,9 @@ public class MainActivity extends Activity {
   settingsHint(keyboard,"Стрелка ‹ выдвигает только включённые кнопки, без отдельного меню.");
 
   LinearLayout models=detail(SettingsSection.MODELS,"Модели работают на телефоне после скачивания.");
+  sectionLabel(models,"Модели из Мешочка Евы");
+  settingsHint(models,"Если модель уже скачана в Мешочек, Феечка использует её. Если Мешочка нет, скачай модель здесь.");
+  if(EvaBagModels.verified(this))button(models,"Открыть Мешочек Евы",()->EvaBagModels.openBag(this));
   sectionLabel(models,"Распознавание речи");
   settingsHint(models,"Движок превращает голос в текст. Для простой диктовки модель чата не нужна.");
   downloadModelHint=settingsHint(models,"");
@@ -339,20 +343,22 @@ public class MainActivity extends Activity {
    typography=new AppTypography(deck);
   }
   settingsFromChat=!compactWidget()&&getIntent().getBooleanExtra(ShadowTabs.FROM_CHAT_SETTINGS,false);
-  showSettings(settingsFromChat||(!compactWidget()&&b!=null&&b.getBoolean("settingsOpen")));
+  boolean fromKeyboardModels=!compactWidget()&&KeyboardModelSettingsActivity.consume(getIntent());
+  showSettings(fromKeyboardModels||settingsFromChat||(!compactWidget()&&b!=null&&b.getBoolean("settingsOpen")));
+  if(fromKeyboardModels)selectSettings(SettingsSection.MODELS);
   if(deck!=null&&b==null){
    if(settingsFromChat)deck.enterScene(true);
-   else if(getIntent().getBooleanExtra(ShadowTabs.TAB_MOTION,false))deck.enterTab();
+   else if(getIntent().getBooleanExtra(ShadowTabs.TAB_MOTION,false))deck.enterTab(getIntent().getBooleanExtra(ShadowTabs.TAB_SWIPE,false));
   }
-  if(settingsOpen&&b!=null&&b.getString("settingsSection")!=null){
+  if(!fromKeyboardModels&&settingsOpen&&b!=null&&b.getString("settingsSection")!=null){
    try{String saved=b.getString("settingsSection");selectSettings("VOICE".equals(saved)?SettingsSection.MODELS:"SYSTEM".equals(saved)?SettingsSection.ACCESS:SettingsSection.valueOf(saved));}catch(IllegalArgumentException ignored){}
   }
   updateModel();pages.setFocusableInTouchMode(true);pages.requestFocus();
   receiveWidgetAction(getIntent());
-  if(!settingsFromChat&&b==null&&!compactWidget()&&widgetAction==null&&Intent.ACTION_MAIN.equals(getIntent().getAction())
+  if(!fromKeyboardModels&&!settingsFromChat&&b==null&&!compactWidget()&&widgetAction==null&&Intent.ACTION_MAIN.equals(getIntent().getAction())
       &&ChatStartup.shouldOpen(this))
    pages.post(()->{if(!isFinishing()&&!isDestroyed()&&widgetAction==null)safeStart(new Intent(this,OfflineChatActivity.class));});
-  else if(!settingsFromChat&&!compactWidget()&&widgetAction==null&&(b!=null?b.getBoolean("firstSetupOpen"):shouldOfferFirstSetup()))
+  else if(!fromKeyboardModels&&!settingsFromChat&&!compactWidget()&&widgetAction==null&&(b!=null?b.getBoolean("firstSetupOpen"):shouldOfferFirstSetup()))
    pages.post(()->{if(!isFinishing()&&!isDestroyed()&&widgetAction==null)showFirstSetup();});
  }
  @Override public android.content.SharedPreferences getPreferences(int mode){
@@ -361,6 +367,10 @@ public class MainActivity extends Activity {
 
  @Override protected void onNewIntent(Intent intent){
   super.onNewIntent(intent);
+  if(!compactWidget()&&KeyboardModelSettingsActivity.consume(intent)){
+   closeChatSettingsOnResume=false;settingsFromChat=false;showSettings(true);selectSettings(SettingsSection.MODELS);
+   return;
+  }
   if(!compactWidget()&&intent.getBooleanExtra(ShadowTabs.FROM_CHAT_SETTINGS,false)){
    closeChatSettingsOnResume=false;settingsFromChat=true;showSettings(true);
    if(deck!=null)deck.enterScene(true);
@@ -368,7 +378,7 @@ public class MainActivity extends Activity {
   }
   if(deck!=null&&intent.getBooleanExtra(ShadowTabs.TAB_MOTION,false)){
    if(settingsOpen){closeChatSettingsOnResume=false;settingsFromChat=false;showSettings(false);}
-   deck.enterTab();return;
+   deck.enterTab(intent.getBooleanExtra(ShadowTabs.TAB_SWIPE,false));return;
   }
   receiveWidgetAction(intent);
  }
@@ -377,7 +387,7 @@ public class MainActivity extends Activity {
    var cancel=android.view.MotionEvent.obtain(event);
    cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
    super.dispatchTouchEvent(cancel);cancel.recycle();
-   ShadowTabs.go(this,true,false);return true;
+   ShadowTabs.go(this,true,false,true);return true;
   }
   return super.dispatchTouchEvent(event);
  }
@@ -1366,7 +1376,7 @@ public class MainActivity extends Activity {
    boolean installed=speech.ready(m),selected=activeModelSelected&&chosen==m;
    String capacity=installed ? formatMb(m.installedSize())+" на устройстве"
       : formatMb(m.archiveSize())+" загрузка";
-   String state=(selected?"Выбрана · ":"")+(installed?"Скачана":"Не скачана");
+   String state=speech.sharedReady(m)?"Из Мешочка Евы":(selected?"Выбрана · ":"")+(installed?"Скачана":"Не скачана");
    section(content,ModelOnboarding.title(m)+(m==ModelOnboarding.RECOMMENDED?" · Рекомендуется":""),m.description()+"\n"+(LocalSpeech.bundled(m)?"Встроена · работает без загрузки":state+" · "+capacity));
    if(installed){
     if(!selected){
@@ -1374,7 +1384,7 @@ public class MainActivity extends Activity {
       if(modelChangeBlocked()||!speech.ready(m))return;
       useModel(m);dialog.dismiss();
      });
-     if(!LocalSpeech.bundled(m))button(content,"Удалить "+m.label,()->{dialog.dismiss();confirmDeleteModel(m);});
+     if(!LocalSpeech.bundled(m)&&speech.localReady(m))button(content,"Удалить "+m.label,()->{dialog.dismiss();confirmDeleteModel(m);});
     }
    }else button(content,"Скачать "+m.label,()->{dialog.dismiss();confirmDownload(m);});
   }
@@ -1394,11 +1404,11 @@ public class MainActivity extends Activity {
   updateModel();
  }
  private void confirmDeleteModel(LocalSpeech.Model m){
-  if((activeModelSelected&&m==chosen)||LocalSpeech.bundled(m)||!speech.ready(m)||modelChangeBlocked())return;
+  if((activeModelSelected&&m==chosen)||LocalSpeech.bundled(m)||!speech.localReady(m)||modelChangeBlocked())return;
   FairyMenus.alert(this).setTitle("Удалить "+m.label+"?")
    .setMessage("Освободится около "+formatMb(m.installedSize())+". Активная модель и словарь не изменятся. Позже эту модель можно скачать снова.")
    .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{
-    if((activeModelSelected&&m==chosen)||LocalSpeech.bundled(m)||!speech.ready(m)||modelChangeBlocked())return;
+    if((activeModelSelected&&m==chosen)||LocalSpeech.bundled(m)||!speech.localReady(m)||modelChangeBlocked())return;
     Object lease=new Object();
     if(!MicLease.acquire(lease)){
      Toast.makeText(this,"Сначала заверши запись или распознавание.",Toast.LENGTH_SHORT).show();

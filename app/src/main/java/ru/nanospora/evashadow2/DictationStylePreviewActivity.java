@@ -122,6 +122,7 @@ public final class DictationStylePreviewActivity extends Activity {
         try{selectedModel=getSharedPreferences("shadow_dictation",MODE_PRIVATE).getString("engine",null);}
         catch(ClassCastException invalid){selectedModel=null;}
         var current=ModelOnboarding.active(selectedModel,selectedModel,LocalSpeech.bundled(ModelOnboarding.RECOMMENDED),speech::ready);
+        if(current==null)current=speech.bagDefault();
         if(current==null||!speech.ready(current)){
             speechHint.setText("Распознавание не настроено. Установи GigaAM в «Настройки → Модели → Распознавание речи» или напечатай текст здесь.");
             return;

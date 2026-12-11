@@ -1,8 +1,0 @@
-# Offline Wiki QA
-- Open Local Library → Wiki packs. No edition starts automatically.
-- Use the starter Wikibooks edition (42.18 MiB). Other Russian editions range from chemistry to the 5.57 GiB short-article edition; QA must never automatically download these. Exact lengths and SHA-256 are pinned from official Kiwix .meta4 manifests.
-- Download the starter. Pause while downloading, check the bytes shown, resume, and verify that it becomes available offline only after checksum + header validation. Cancel should discard the partial; pause retains it. Repeat with airplane mode during transfer; Resume should work once connected again. If a mirror ignores a resume Range, the app refuses to mix bytes and offers reset.
-- Offline: search for “1С:ERP Управление предприятием 2.0” in Wiki packs and “По Вики: 1С:ERP Управление предприятием 2.0” in offline chat. Verify excerpt and source. Missing title must not open network or call Qwen. Remove the starter and verify no hit remains. Also smoke local .zim import from Files.
-- Archive reads are bounded and don't reindex. Title matching is exact with common capital/underscore variants, not full text; only isolated single-file ZIM supported. Main app clipboard/storage not used for Wiki. User-provided archive is read-only content, never rendered as HTML, no automatic clicks.
-- Cross-check small viewport with larger text, fast typing, device back; OS process eviction during download leaves a resumable partial, not a hidden always-running service.
-- Shipped zstd-jni and XZ texts: app/src/main/assets/wiki-zstd-jni-LICENSE.txt, wiki-xz-java-COPYING.txt.

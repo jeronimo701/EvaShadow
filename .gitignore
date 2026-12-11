@@ -1,16 +1,12 @@
+**/build/
 .gradle/
-.idea/
-.inspect/
-.model-test/
-app/build/
-app/libs/*.aar
+.kotlin/
 local.properties
-artifacts/
-
-app/libs/*.jar
-
-# Local JVM diagnostics are not source files
-*.hprof
-*.jfr
-*.dmp
-hs_err_pid*.log
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+*.dpapi
+**/target/
+.idea/
