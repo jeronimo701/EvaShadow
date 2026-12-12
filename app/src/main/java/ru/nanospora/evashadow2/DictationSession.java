@@ -145,6 +145,7 @@ final class DictationSession implements AutoCloseable {
 
  private void record(Run run){
   AudioRecord mic=null;
+  DictationMusicFocus music=null;
   var segmenter=new DictationSessionAudio();
   short[] frame=new short[DictationSessionAudio.FRAME];
   var held=new ArrayList<float[]>();
@@ -159,6 +160,7 @@ final class DictationSession implements AutoCloseable {
    if(run.stop||!active(run))return;
    mic.startRecording();
    if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Запись не запустилась.");
+   if(!run.stop&&active(run))music=DictationMusicFocus.tryAcquire(app);
    // Start only once Android has opened the mic for a real user gesture.
    // First decode follows this on the same worker; capture never waits for it.
    RECOGNITION.execute(()->{
@@ -207,6 +209,7 @@ final class DictationSession implements AutoCloseable {
     catch(RuntimeException ignored){}
     try {mic.release();}catch(RuntimeException ignored){}
    }
+   if(music!=null)music.close();
    segmenter.clear();
    Arrays.fill(frame,(short)0);
    if(active(run)&&run.error.get()==null){

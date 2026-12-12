@@ -4,7 +4,7 @@
 
 **Диктовка, клавиатурная Феечка и локальный чат.**
 
-[Скачать 2.0.4](https://github.com/jeronimo701/EvaShadow/releases/tag/v2.0.4) · [Все выпуски](https://github.com/jeronimo701/EvaShadow/releases)
+[Скачать 2.0.9](https://github.com/jeronimo701/EvaShadow/releases/tag/v2.0.9) · [Все выпуски](https://github.com/jeronimo701/EvaShadow/releases)
 
 Говорите вместо набора текста, правьте результат и сохраняйте мысли в блокнот. Для обычной диктовки достаточно речевой модели GigaAM; Qwen нужен только для дополнительных возможностей чата и обработки текста.
 

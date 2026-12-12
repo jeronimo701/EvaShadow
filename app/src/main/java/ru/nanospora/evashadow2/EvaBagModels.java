@@ -17,7 +17,15 @@ final class EvaBagModels {
  private static final String PACKAGE="ru.nanospora.evabag", AUTHORITY=PACKAGE+".models";
  private static final String READ_PERMISSION=PACKAGE+".permission.READ_MODELS";
  private static final Uri ROOT=Uri.parse("content://"+AUTHORITY);
+ private static final Uri STABLE_APK=Uri.parse("https://github.com/jeronimo701/EvaBag/releases/download/v0.1.0/EvaBag-0.1.0.apk");
  private EvaBagModels(){}
+ static boolean openDownload(Context c){
+  try{
+   c.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,STABLE_APK)
+     .addCategory(android.content.Intent.CATEGORY_BROWSABLE).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+   return true;
+  }catch(android.content.ActivityNotFoundException | SecurityException e){return false;}
+ }
  static boolean verified(Context c){
   try {
    var pm=c.getPackageManager();

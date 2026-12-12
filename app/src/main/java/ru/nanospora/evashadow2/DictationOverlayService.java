@@ -5,6 +5,8 @@ import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.database.ContentObserver;
+import android.provider.Settings;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.os.*;
@@ -72,6 +74,10 @@ public final class DictationOverlayService extends AccessibilityService {
     private static final long RECOVERY_TTL=10*60*1000L;
     private static final int TEXT_LIMIT=16000;
     private final Handler ui=new Handler(Looper.getMainLooper());
+    private boolean selectedImeObserverRegistered;
+    private final ContentObserver selectedImeObserver=new ContentObserver(ui){
+        @Override public void onChange(boolean selfChange){settleWindows();}
+    };
     private final Runnable expireLastDictation=this::scheduleLastDictationExpiry;
     private void scheduleLastDictationExpiry(){
         ui.removeCallbacks(expireLastDictation);
@@ -1007,6 +1013,11 @@ public final class DictationOverlayService extends AccessibilityService {
             registerReceiver(screenChanges,filter,Context.RECEIVER_NOT_EXPORTED);
             screenReceiverRegistered=true;
         }catch(RuntimeException ignored){/* Normal accessibility window events still drive visibility. */}
+        try{
+            getContentResolver().registerContentObserver(
+                    Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),false,selectedImeObserver);
+            selectedImeObserverRegistered=true;
+        }catch(RuntimeException ignored){/* Window events still drive visibility. */}
         settleWindows();
         scheduleLastDictationExpiry();
     }
@@ -1022,6 +1033,10 @@ public final class DictationOverlayService extends AccessibilityService {
     @Override public void onDestroy(){shutdown();super.onDestroy();}
     private void shutdown(){
         ui.removeCallbacksAndMessages(null);
+        if(selectedImeObserverRegistered){
+            try{getContentResolver().unregisterContentObserver(selectedImeObserver);}catch(RuntimeException ignored){}
+            selectedImeObserverRegistered=false;
+        }
         if(screenReceiverRegistered){
             try{unregisterReceiver(screenChanges);}catch(IllegalArgumentException ignored){}
             screenReceiverRegistered=false;
@@ -1076,6 +1091,13 @@ public final class DictationOverlayService extends AccessibilityService {
     private int bubbleHeight(){return Math.max(gained(style.hitSizeDp()),Math.max(48,buttons.scaled(48)))+4;}
     private int anchor(int top){return top-dp(bubbleHeight()+3);}
     private int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
+    private boolean lapkiOverlaySuppressed(int keyboardTop){
+        if(keyboardTop<0)return false;
+        try{
+            return LapkiOverlayPolicy.suppress(true,
+                    Settings.Secure.getString(getContentResolver(),Settings.Secure.DEFAULT_INPUT_METHOD));
+        }catch(RuntimeException ignored){return false;}
+    }
     /** Read actual IME windows, never infer a keyboard from the app viewport shrinking. */
     private int keyboardTop(){
         int top=Integer.MAX_VALUE;
@@ -1267,6 +1289,13 @@ public final class DictationOverlayService extends AccessibilityService {
     private void update(){
         if(!enabled()||!unlocked()){if(token!=0)abort(true);if(!unlocked()){resetRecovery();LastDictationStorage.clear(this);}hide();return;}
         int top=keyboardTop();
+        if(lapkiOverlaySuppressed(top)){
+            // Never leave an invisible overlay recording over a newly selected keyboard.
+            // Keep any recoverable text; this does not touch the standalone assistant.
+            if(token!=0)abort(false);
+            if(overlay!=null)hide();
+            return;
+        }
         if(waiting){if(SystemClock.elapsedRealtime()>settleUntil){note("Поле или микрофон недоступны. Ничего не вставлено.");abort(true);}return;}
         if(takeStyleOriginal!=null&&!takeStyleContextStillValid()){saveTakeStyleDraft(STYLE_FIELD_CHANGED);return;}
         Editor current=editor();
@@ -1872,7 +1901,8 @@ public final class DictationOverlayService extends AccessibilityService {
     }
     private void begin(boolean held){
         cancelPendingStart.run();
-        if(!enabled()||token!=0||graceVisible||keyboardTop()<0)return;
+        int top=keyboardTop();
+        if(!enabled()||token!=0||graceVisible||top<0||lapkiOverlaySuppressed(top))return;
         Editor chosenEditor=editor();
         Field field=chosenEditor.writable;
         Host host=chosenEditor.gate!=Gate.PROTECTED&&!chosenEditor.internal?keyboardHost():null;
@@ -1905,7 +1935,8 @@ public final class DictationOverlayService extends AccessibilityService {
     }
     private void recheckStartFocus(StartFocusProbe probe,boolean last){
         if(startFocusProbe!=probe)return;
-        if(!enabled()||!unlocked()||token!=0||graceVisible||keyboardTop()<0||overlay==null){
+        int top=keyboardTop();
+        if(!enabled()||!unlocked()||token!=0||graceVisible||top<0||lapkiOverlaySuppressed(top)||overlay==null){
             cancelPendingStart.run();return;
         }
         Editor check=editor();

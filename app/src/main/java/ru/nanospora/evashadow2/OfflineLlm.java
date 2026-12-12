@@ -86,21 +86,29 @@ final class OfflineLlm implements AutoCloseable {
         int threads = Math.min(4, Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
         byte[] out;
         byte[] prompt=input.getBytes(StandardCharsets.UTF_8);
-        if(!sharedAvailable()){
-            out=nativeAnswer(h,ticket,model.local().getAbsolutePath().getBytes(StandardCharsets.UTF_8),prompt,threads);
-        }else try(var fd=model.openShared()){
-            out=nativeAnswerShared(h,ticket,fd.getFd(),model.bytes(),prompt,threads);
-        }catch(IOException|RuntimeException denied){
-            if(!model.hasLocal()){
-                if(denied instanceof IOException io)throw io;
-                throw new IOException("Shared text model unavailable",denied);
+        try (var fd = openSharedOrLocal(model)) {
+            if (fd == null) {
+                out = nativeAnswer(h,ticket,model.local().getAbsolutePath().getBytes(StandardCharsets.UTF_8),prompt,threads);
+            } else {
+                // Inference errors and cancellation must not start a second request.
+                out = nativeAnswerShared(h,ticket,fd.getFd(),model.bytes(),prompt,threads);
             }
-            out=nativeAnswer(h,ticket,model.local().getAbsolutePath().getBytes(StandardCharsets.UTF_8),prompt,threads);
         }
         if (out == null) throw new IOException("local model returned no result");
         String text = new String(out, StandardCharsets.UTF_8);
         // A known non-thinking ChatML prefix is supplied. Never show an unsolicited reasoning block.
         return text.replaceAll("(?s)<think>.*?(</think>|\\z)", "").strip();
+    }
+
+    private static android.os.ParcelFileDescriptor openSharedOrLocal(OfflineLlmModels.Source model) throws IOException {
+        if (!sharedAvailable()) return null;
+        try {
+            return model.openShared();
+        } catch (IOException | RuntimeException unavailable) {
+            if (model.hasLocal()) return null;
+            if (unavailable instanceof IOException io) throw io;
+            throw new IOException("Shared text model unavailable", unavailable);
+        }
     }
 
     synchronized void cancel(long ticket) { if (handle != 0) nativeCancel(handle, ticket); }

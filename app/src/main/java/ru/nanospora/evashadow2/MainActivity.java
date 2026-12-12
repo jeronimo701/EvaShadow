@@ -100,7 +100,7 @@ public class MainActivity extends Activity {
  private SettingsSection settingsSection;
  private LinearLayout settingsBody,settingsHub;
  private TextView settingsTitle,settingsNote,downloadModelHint;
- private Button settingsEntry,settingsDownload,sendText,keyboardToggleShortcut,chatModelButton,keyboardModelButton;
+ private Button settingsEntry,settingsDownload,sendText,keyboardToggleShortcut,chatModelButton,keyboardModelButton,bagModelButton;
  private final SharedPreferences.OnSharedPreferenceChangeListener quickSettingsListener=(prefs,key)->refreshKeyboardShortcuts();
  private boolean settingsOpen,whisperConfirm;
  private WidgetLaunchGate.Action widgetAction;
@@ -238,6 +238,7 @@ public class MainActivity extends Activity {
   LinearLayout dictation=detail(SettingsSection.DICTATION,"Диктовка печатает в выбранном поле и не выполняет команды телефона.");
   sectionLabel(dictation,"Запись и вставка");
   settingsRow(dictation,setting("Остановка диктовки","Пауза, жесты, проверка поля и способ вставки",()->DictationStopSettings.show(this)));
+  settingsOptions(dictation,DictationMusicFocus.checkbox(this));
   sectionLabel(dictation,"Стили и перевод");
   settingsRow(dictation,setting("Обработка текста","Стиль по умолчанию, свои правила, лимит и проверка стилей",()->DictationPolish.settings(this)));
   sectionLabel(dictation,"Словарь и пунктуация");
@@ -264,7 +265,8 @@ public class MainActivity extends Activity {
   LinearLayout models=detail(SettingsSection.MODELS,"Модели работают на телефоне после скачивания.");
   sectionLabel(models,"Модели из Мешочка Евы");
   settingsHint(models,"Если модель уже скачана в Мешочек, Феечка использует её. Если Мешочка нет, скачай модель здесь.");
-  if(EvaBagModels.verified(this))button(models,"Открыть Мешочек Евы",()->EvaBagModels.openBag(this));
+  bagModelButton=button(models,"",this::openBagModels);
+  refreshBagModelsButton();
   sectionLabel(models,"Распознавание речи");
   settingsHint(models,"Движок превращает голос в текст. Для простой диктовки модель чата не нужна.");
   downloadModelHint=settingsHint(models,"");
@@ -869,6 +871,20 @@ public class MainActivity extends Activity {
   }
   if(deck==null){showSettings(false);return;}
   deck.exitScene(false,false,()->{showSettings(false);deck.enterScene(false);});
+ }
+ private void refreshBagModelsButton(){
+  if(bagModelButton!=null)bagModelButton.setText(EvaBagModels.verified(this)
+    ?"Открыть Мешочек Евы":"Скачать Мешочек Евы");
+ }
+ private void openBagModels(){
+  if(EvaBagModels.verified(this)){
+   if(!EvaBagModels.openBag(this))android.widget.Toast.makeText(this,
+     "Не удалось открыть Мешочек Евы",android.widget.Toast.LENGTH_SHORT).show();
+  }else if(!EvaBagModels.openDownload(this)){
+   android.widget.Toast.makeText(this,"Не удалось открыть ссылку на Мешочек Евы",
+     android.widget.Toast.LENGTH_SHORT).show();
+  }
+  refreshBagModelsButton();
  }
  private void showSettings(boolean open){
   if(widgetDictationHint!=null)widgetDictationHint.setVisibility(View.GONE);
@@ -2041,16 +2057,21 @@ public class MainActivity extends Activity {
  }
  private float[] record(Voice v){
   if(v.abort||v.stop)return new float[0];
+  if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)throw new SecurityException();
   int ch=AudioFormat.CHANNEL_IN_MONO, pcm=AudioFormat.ENCODING_PCM_16BIT;
   int min=AudioRecord.getMinBufferSize(LocalSpeech.RATE,ch,pcm);
   if(min<=0)throw new IllegalStateException();
   AudioRecord recorder=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,LocalSpeech.RATE,ch,pcm,Math.max(min*2,4096));
   short[] samples=new short[SpeechPause.FRAME];float[] buf=new float[SpeechPause.HARD_SECONDS*LocalSpeech.RATE];
   SpeechPause pause=new SpeechPause();int n=0;boolean started=false;
+  DictationMusicFocus music=null;
   try{
    if(recorder.getState()!=AudioRecord.STATE_INITIALIZED)throw new IllegalStateException();
    if(v.abort||v.stop)return new float[0];
-   recorder.startRecording();started=true;
+   recorder.startRecording();
+   started=recorder.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING;
+   if(!started)throw new IllegalStateException();
+   if(!v.stop&&!v.abort)music=DictationMusicFocus.tryAcquire(this);
    long until=SystemClock.elapsedRealtime()+SpeechPause.HARD_SECONDS*1000L;
    while(!v.stop&&!v.abort&&SystemClock.elapsedRealtime()<until&&n<buf.length){
     int read=recorder.read(samples,0,Math.min(samples.length,buf.length-n),AudioRecord.READ_BLOCKING);
@@ -2061,7 +2082,16 @@ public class MainActivity extends Activity {
     if(pause.shouldStop(v.auto))break;
    }
    return v.abort||!pause.hasSpeech()?new float[0]:Arrays.copyOf(buf,n);
-  }finally{v.wave=0;if(started)try{recorder.stop();}catch(IllegalStateException ignored){}recorder.release();Arrays.fill(samples,(short)0);Arrays.fill(buf,0f);}
+  }finally{
+   try{
+    v.wave=0;
+    if(started)try{recorder.stop();}catch(IllegalStateException ignored){}
+    recorder.release();
+   }finally{
+    if(music!=null)music.close();
+    Arrays.fill(samples,(short)0);Arrays.fill(buf,0f);
+   }
+  }
  }
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
   super.onRequestPermissionsResult(r,p,g);refreshFirstSetup();
@@ -2092,7 +2122,7 @@ public class MainActivity extends Activity {
  }
  private void resetMic(){face.listening(false);mic.idle();mic.setEnabled(modelReady());updateRecordingCancel(false);updateSendAction();}
  private void abandon(){pointer=-1;pressStarted=null;pressExisting=null;mic.setPressed(false);generation.incrementAndGet();Voice v=current;if(v!=null){v.abort=true;v.stop=true;current=null;}resetMic();}
- @Override protected void onResume(){super.onResume();if(closeChatSettingsOnResume){closeChatSettingsOnResume=false;settingsFromChat=false;showSettings(false);}if(deck!=null)deck.resumeMotion();dictationPrefs().registerOnSharedPreferenceChangeListener(quickSettingsListener);refreshKeyboardShortcuts();refreshIdentity();active=true;refreshFirstSetup();if(onlinePanel!=null)onlinePanel.resumed();face.awake(true);if(voiceEnabled())ensureVoice();ui.removeCallbacks(monitor);ui.post(monitor);ui.post(this::tryWidgetAction);}
+ @Override protected void onResume(){super.onResume();refreshBagModelsButton();if(closeChatSettingsOnResume){closeChatSettingsOnResume=false;settingsFromChat=false;showSettings(false);}if(deck!=null)deck.resumeMotion();dictationPrefs().registerOnSharedPreferenceChangeListener(quickSettingsListener);refreshKeyboardShortcuts();refreshIdentity();active=true;refreshFirstSetup();if(onlinePanel!=null)onlinePanel.resumed();face.awake(true);if(voiceEnabled())ensureVoice();ui.removeCallbacks(monitor);ui.post(monitor);ui.post(this::tryWidgetAction);}
  @Override protected void onPause(){if(deck!=null)deck.pauseMotion();dictationPrefs().unregisterOnSharedPreferenceChangeListener(quickSettingsListener);active=false;if(onlinePanel!=null)onlinePanel.paused();widgetAction=null;weatherTicket++;if(weatherLoading||weatherVoice!=null)closeWeather();if(voice!=null)voice.stop();face.awake(false);ui.removeCallbacks(monitor);boolean was=current!=null;abandon();if(widgetDraft!=null)widgetDraft.paused();if(was)status.setText("Запись прервана: окно было закрыто.");super.onPause();}
  @Override protected void onDestroy(){if(firstSetup!=null)firstSetup.dismiss();if(onlinePanel!=null){onlinePanel.close();onlinePanel=null;}if(widgetDraft!=null){widgetDraft.close();widgetDraft=null;}io.execute(speech::close);io.shutdown();network.shutdownNow();if(voice!=null){voice.close();voice=null;}super.onDestroy();}
  private boolean safeStart(Intent i){try{startActivity(i);return true;}catch(ActivityNotFoundException|SecurityException ex){return false;}}
