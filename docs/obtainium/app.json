@@ -1,0 +1,7 @@
+{
+  "id": "ru.nanospora.evashadow2",
+  "url": "https://github.com/jeronimo701/EvaShadow",
+  "author": "jeronimo701",
+  "name": "Тень Евы 2.0",
+  "additionalSettings": "{\"fallbackToOlderReleases\":true,\"apkFilterRegEx\":\"^EvaShadow(?:2)?-2\\\\..*\\\\.apk$\"}"
+}
