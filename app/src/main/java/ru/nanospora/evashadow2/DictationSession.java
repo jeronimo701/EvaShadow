@@ -62,7 +62,7 @@ final class DictationSession implements AutoCloseable {
    if(model==null||!speech.ready(model))return reject("Сначала загрузи модель распознавания речи.");
    if(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
     return reject("Нет разрешения на микрофон.");
-   Run run=new Run(model,streaming,policy,batch);
+   Run run=new Run(model,streaming,policy,batch,DictationMic.load(app));
    if(!MicLease.acquire(run))return reject("Микрофон уже занят диктовкой.");
    generation++;
    current=run;
@@ -158,8 +158,10 @@ final class DictationSession implements AutoCloseable {
        AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(size*2,4096));
    if(mic.getState()!=AudioRecord.STATE_INITIALIZED)throw new IllegalStateException("Микрофон не готов.");
    if(run.stop||!active(run))return;
+   var chosen=DictationMic.prefer(app,mic,run.micMode);
    mic.startRecording();
    if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Запись не запустилась.");
+   if(!DictationMic.awaitRoute(mic,chosen,run.micMode,()->run.stop||!active(run)))return;
    if(!run.stop&&active(run))music=DictationMusicFocus.tryAcquire(app);
    // Start only once Android has opened the mic for a real user gesture.
    // First decode follows this on the same worker; capture never waits for it.
@@ -176,7 +178,9 @@ final class DictationSession implements AutoCloseable {
    long maxFrames=limit/20, frameCount=0;
    int filled=0;
    while(active(run)&&!run.stop&&frameCount<maxFrames&&SystemClock.elapsedRealtime()<end){
+    if(!DictationMic.confirmed(mic,chosen))throw new DictationMic.Unavailable(run.micMode);
     int n=mic.read(frame,filled,frame.length-filled,AudioRecord.READ_NON_BLOCKING);
+    if(!DictationMic.confirmed(mic,chosen))throw new DictationMic.Unavailable(run.micMode);
     if(n<0)throw new IllegalStateException("Микрофон перестал отвечать.");
     if(n==0){Thread.sleep(8);continue;}
     filled+=n;
@@ -202,6 +206,7 @@ final class DictationSession implements AutoCloseable {
    }
   }catch(SecurityException denied){run.error.compareAndSet(null,"Android запретил запись с микрофона.");}
   catch(InterruptedException stopped){Thread.currentThread().interrupt();run.error.compareAndSet(null,"Запись прервана.");}
+  catch(DictationMic.Unavailable unavailable){run.error.compareAndSet(null,unavailable.getMessage());}
   catch(RuntimeException failure){run.error.compareAndSet(null,"Не удалось записать звук. Проверь микрофон.");}
   finally{
    if(mic!=null){
@@ -278,7 +283,8 @@ final class DictationSession implements AutoCloseable {
   final StringBuilder text=new StringBuilder(); // recognition executor only
   final AtomicReference<String> error=new AtomicReference<>();
   volatile boolean stop,cancelled;
-  Run(LocalSpeech.Model model,boolean streaming,DictationStopPolicy policy,boolean batch){this.model=model;this.streaming=streaming;this.policy=java.util.Objects.requireNonNull(policy);this.buffered=DictationDelivery.buffered(streaming,batch);}
+  final DictationMic.Mode micMode;
+  Run(LocalSpeech.Model model,boolean streaming,DictationStopPolicy policy,boolean batch,DictationMic.Mode mode){this.micMode=mode;this.model=model;this.streaming=streaming;this.policy=java.util.Objects.requireNonNull(policy);this.buffered=DictationDelivery.buffered(streaming,batch);}
  }
  private static final class Chunk {
   final AtomicReference<float[]> pcm;

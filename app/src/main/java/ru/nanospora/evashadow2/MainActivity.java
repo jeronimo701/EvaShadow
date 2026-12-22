@@ -238,6 +238,7 @@ public class MainActivity extends Activity {
   LinearLayout dictation=detail(SettingsSection.DICTATION,"Диктовка печатает в выбранном поле и не выполняет команды телефона.");
   sectionLabel(dictation,"Запись и вставка");
   settingsRow(dictation,setting("Остановка диктовки","Пауза, жесты, проверка поля и способ вставки",()->DictationStopSettings.show(this)));
+  settingsRow(dictation,setting("Микрофон диктовки","Авто, телефон или гарнитура",()->DictationMic.show(this)));
   settingsOptions(dictation,DictationMusicFocus.checkbox(this));
   sectionLabel(dictation,"Стили и перевод");
   settingsRow(dictation,setting("Обработка текста","Стиль по умолчанию, свои правила, лимит и проверка стилей",()->DictationPolish.settings(this)));
@@ -2071,7 +2072,7 @@ public class MainActivity extends Activity {
    recorder.startRecording();
    started=recorder.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING;
    if(!started)throw new IllegalStateException();
-   if(!v.stop&&!v.abort)music=DictationMusicFocus.tryAcquire(this);
+   if(!v.stop&&!v.abort)music=DictationMusicFocus.tryAcquire(this,false);
    long until=SystemClock.elapsedRealtime()+SpeechPause.HARD_SECONDS*1000L;
    while(!v.stop&&!v.abort&&SystemClock.elapsedRealtime()<until&&n<buf.length){
     int read=recorder.read(samples,0,Math.min(samples.length,buf.length-n),AudioRecord.READ_BLOCKING);

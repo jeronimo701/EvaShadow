@@ -22,12 +22,15 @@ final class DictationMusicFocus implements AutoCloseable {
  private static SharedPreferences prefs(Context c){
   return c.getSharedPreferences(DictationOverlayService.PREFS,Context.MODE_PRIVATE);
  }
- private static boolean enabled(SharedPreferences prefs){
-  try{return prefs.getBoolean(KEY,false);}
+ private static boolean enabled(SharedPreferences prefs){return enabled(prefs,true);}
+ private static boolean enabled(SharedPreferences prefs,boolean defaultEnabled){
+  try{return prefs.getBoolean(KEY,defaultEnabled);}
   catch(ClassCastException corrupt){return false;}
  }
- static DictationMusicFocus tryAcquire(Context c){
-  if(!enabled(prefs(c)))return null;
+ static DictationMusicFocus tryAcquire(Context c){return tryAcquire(c,true);}
+ // Keep legacy voice-command behavior unchanged until an explicit preference is saved.
+ static DictationMusicFocus tryAcquire(Context c,boolean defaultEnabled){
+  if(!enabled(prefs(c),defaultEnabled))return null;
   try{
    var manager=c.getSystemService(AudioManager.class);
    if(manager==null||!manager.isMusicActive())return null;
